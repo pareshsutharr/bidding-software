@@ -11,7 +11,7 @@ x-backend: &backend
     # Supabase's smallest size allows 15 connections in all, shared by everything here.
     DB_CONNECTIONS: 8
   volumes:
-    - ./certs/supabase-ca.crt:/etc/supabase-ca.crt:ro
+    - ./backend/app/supabase-ca.crt:/etc/supabase-ca.crt:ro
 
 services:
   # The old database stays as it was on the day of the move, and is not started.
@@ -44,4 +44,4 @@ services:
       PGSSLMODE: verify-full
       PGSSLROOTCERT: /etc/supabase-ca.crt
     volumes:
-      - ./certs/supabase-ca.crt:/etc/supabase-ca.crt:ro
+      - ./backend/app/supabase-ca.crt:/etc/supabase-ca.crt:ro

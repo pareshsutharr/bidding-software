@@ -58,9 +58,18 @@ class LocalStorage:
 class S3Storage:
     def __init__(self, bucket: str, endpoint_url: str | None, region: str):
         self.bucket = bucket
-        self.client = boto3.client(
-            "s3", endpoint_url=endpoint_url, region_name=region, config=Config(signature_version="s3v4")
-        )
+        config = Config(signature_version="s3v4")
+        if (
+            endpoint_url
+        ):  # Supabase and others: the bucket goes in the path, and Amazon's own extras are left out
+            config = config.merge(
+                Config(
+                    s3={"addressing_style": "path"},
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
+                )
+            )
+        self.client = boto3.client("s3", endpoint_url=endpoint_url or None, region_name=region, config=config)
 
     def put(self, key: str, data: BinaryIO, content_type: str) -> None:
         self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=content_type)

@@ -2,6 +2,31 @@
 name = "gem-bids-api"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
+# Vercel installs from here, Docker from requirements.txt. A test keeps the two lists the same.
+dependencies = [
+    "fastapi==0.169.1",
+    "uvicorn[standard]==0.58.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "email-validator>=2,<3",
+    "sqlalchemy==2.1.10",
+    "alembic==1.20.1",
+    "psycopg[binary]==3.3.11",
+    "argon2-cffi==25.1.0",
+    "cryptography==51.0.1",
+    "python-multipart==0.0.37",
+    "pypdfium2==5.16.1",
+    "openpyxl==3.1.5",
+    "defusedxml==0.7.1",
+    "boto3==1.45.8",
+    "tzdata",
+    "anthropic==2.25.0",
+    "apify-client==3.6.1",
+    "pypdf==7.4.2",
+    "pillow==13.0.0",
+    "reportlab==5.2.0",
+    "uharfbuzz==0.57.0",
+]
 
 [tool.ruff]
 line-length = 110

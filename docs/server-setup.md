@@ -150,7 +150,7 @@ What to know:
 
 - **Supabase's free plan makes no backups**, allows 500 MB, and pauses a project that is hardly used for a week. Our backup script works as before.
 - The app has its own login there, which can only use the app's own tables. They are in the schema `gem`, which Supabase's web address does not show. Leave it out of "Exposed schemas" in the Data API settings.
-- The connection is encrypted, and the app checks with `certs/supabase-ca.crt` that it is talking to Supabase.
+- The connection is encrypted, and the app checks with `backend/app/supabase-ca.crt` that it is talking to Supabase.
 - All parts of the app together open at most 12 connections. Supabase's smallest size allows 15 for this kind of connection.
 - On a server the script adds itself to `COMPOSE_FILE`. Leave `DB_PASSWORD` in `.env`.
 - The old database stays on the computer as it was on the day of the move, and is not started.
@@ -195,5 +195,26 @@ Do this at least once a month even if the app has not changed, because it also b
 ## Good to know
 
 - Login needs HTTPS. The site works only at the address in `DOMAIN`.
-- Files are kept on the server's disk. To use S3 instead, set `STORAGE_BACKEND=s3` and the `S3_` and `AWS_` lines before the first start, keep the bucket private and turn on versioning. The backup script then leaves the files to S3.
+- Files are kept on the server's disk. To keep them in Amazon S3 or Supabase Storage instead, fill in the `S3_` and `AWS_` lines in `.env` and run `docker compose up -d`. Then run `docker compose exec worker python -m app.move_files`. It makes the private bucket at Supabase if it is missing, copies every file, reads each one back and compares it. When it says that all files are there, set `STORAGE_BACKEND=s3` and run `docker compose up -d` again. The files on the disk stay as they are. Keep the bucket private and turn on versioning: the backup script then leaves the files to S3.
 - For more safety, let only your office or VPN addresses reach ports 80 and 443 in the firewall. Port 80 must be open to everyone while the certificate is made and renewed.
+
+## The site on Vercel
+
+Optional. The pages and the API then run on Vercel. The database is at Supabase, and the files are in a private Supabase Storage bucket (or Amazon S3). **Fetching bids, reading PDFs, scoring and emails still need the worker, so one computer or server must keep running the app** with the same database, bucket and `SECRET_KEY`.
+
+1. Move the database to Supabase and the files to the bucket first, as described above.
+2. In Vercel, under Settings, Environment Variables, add these for **Production** only:
+
+   | Name | Value |
+   |---|---|
+   | `ENVIRONMENT` | `production` |
+   | `APP_URL` | the https address of the site |
+   | `SECRET_KEY` | the same as in `.env` |
+   | `DATABASE_URL` | `postgresql+psycopg://USER:PASSWORD@HOST:6543/postgres`, with the app's own login. Port 6543 is the kind of connection meant for Vercel. |
+   | `DB_CONNECTIONS` | `3` |
+   | `STORAGE_BACKEND`, `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | the same as in `.env` |
+   | `MAX_UPLOAD_MB` | `4` |
+
+3. Push to GitHub. Vercel builds and publishes the site. Without these settings the API refuses to start.
+
+Vercel takes at most 4.5 MB in one upload. Add larger files on the computer that runs the app.

@@ -31,7 +31,11 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   if (!response.ok) {
     const detail = await response.json().then((b) => b.detail).catch(() => null);
     throw new ApiError(
-      typeof detail === "string" ? detail : "Something went wrong on the server. Try again.",
+      typeof detail === "string"
+        ? detail
+        : response.status === 413
+          ? "This is too large to send in one go. Send fewer files at a time, or a smaller file."
+          : "Something went wrong on the server. Try again.",
       response.status,
     );
   }

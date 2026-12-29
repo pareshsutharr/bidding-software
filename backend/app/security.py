@@ -11,7 +11,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import alerts, audit, phone_code
-from app.config import get_settings
+from app.config import DEMO_PASSWORD, get_settings
 from app.db import get_db, utcnow
 from app.errors import AppError, Forbidden
 from app.models import LoginFailure, User, UserSession
@@ -156,6 +156,8 @@ def log_in(
     db: Session, email: str, password: str, code: str | None = None, address: str | None = None
 ) -> str | None:
     """Open a session and return its token, or None if the phone code is still needed. Commits."""
+    if password == DEMO_PASSWORD and get_settings().is_production:  # it is printed in the README
+        raise Forbidden("Demo logins do not work here. Use your own login.")
     user = db.scalar(select(User).where(User.email == email.lower()).with_for_update())
     if not prove(db, user, password, code, address):
         db.rollback()

@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app import audit, phone_code, scoring
-from app.config import get_settings
+from app.config import DEMO_PASSWORD, get_settings
 from app.db import SessionLocal, utcnow
 from app.ingestion import sync_source
 from app.models import Bid, Company, DataSource, Keyword, User
@@ -19,7 +19,6 @@ from app.security import end_all_sessions, hash_password, verify_password
 from app.workflow import transition
 
 log = logging.getLogger("bootstrap")
-DEMO_PASSWORD = "demo-password-123"  # noqa: S105
 DEMO_USERS = [
     ("Demo Executive", "executive@example.com", ["executive"]),
     ("Demo Executive Two", "executive2@example.com", ["executive"]),

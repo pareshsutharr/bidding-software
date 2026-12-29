@@ -34,7 +34,7 @@ password=$(openssl rand -hex 24)
 # Passwords go in by the environment, never on a command line, where other users of this computer could see them.
 at_supabase() { # USER PASSWORD, then the psql options
 	PGUSER=$1 PGPASSWORD=$2 PGHOST=$host docker run --rm -i -e PGUSER -e PGPASSWORD -e PGHOST -e PGDATABASE=postgres \
-		-e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt -v "$PWD/certs/supabase-ca.crt:/ca.crt:ro" \
+		-e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt -v "$PWD/backend/app/supabase-ca.crt:/ca.crt:ro" \
 		postgres:17 psql -X -v ON_ERROR_STOP=1 "${@:3}" || return
 }
 here() { docker compose exec -T db "$@" || return; }

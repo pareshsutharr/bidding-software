@@ -3,13 +3,16 @@
 import re
 import sys
 import time
+import tomllib
 import zipfile
 from datetime import timedelta
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 import openpyxl
 import pytest
+from fastapi import Request
 from PIL import Image
 from reportlab.lib.utils import ImageReader
 from sqlalchemy import select, text
@@ -17,8 +20,8 @@ from sqlalchemy.exc import DBAPIError
 
 from app import bootstrap, documents, pdfs, scoring, security, worker
 from app.bids import lock_bid
-from app.config import get_settings
-from app.db import engine, utcnow
+from app.config import Settings, get_settings
+from app.db import connection_options, engine, utcnow
 from app.errors import AppError
 from app.llm import AiError
 from app.main import app
@@ -39,6 +42,8 @@ from app.models import (
     UserSession,
 )
 from app.reading import Pages
+from app.routes import auth
+from app.routes.auth import address_of
 from app.security import hash_password, network_of
 from tests.conftest import PASSWORD, make_pdf
 
@@ -426,3 +431,51 @@ def test_a_server_does_not_start_with_open_demo_logins(db, company, factory, mon
 def test_a_demo_login_with_its_own_password_is_fine(db, company):
     demo_user(db, company, "a-long-own-password")
     assert bootstrap.open_demo_logins(db) == []
+
+
+def test_the_public_demo_password_never_works_on_a_server(db, company, login, monkeypatch):
+    client = login()
+    user = demo_user(db, company, bootstrap.DEMO_PASSWORD)
+    body = {"email": user.email, "password": bootstrap.DEMO_PASSWORD}
+    assert client.post("/api/auth/login", json=body).status_code == 200
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    refused = client.post("/api/auth/login", json=body)
+    assert refused.status_code == 403 and "Demo logins" in refused.json()["detail"]
+
+
+def test_vercel_never_runs_with_test_settings():
+    def start(**settings):
+        return Settings(_env_file=None, vercel="1", **settings)
+
+    good = {
+        "secret_key": "k" * 32, "database_url": "postgresql+psycopg://u:p@db/x", "app_url": "https://a.in",
+        "storage_backend": "s3", "s3_bucket": "files", "llm_provider": "anthropic",
+    }  # fmt: skip
+    assert start(**good).is_production
+    for missing, message in (("secret_key", "SECRET_KEY"), ("app_url", "APP_URL"), ("storage_backend", "s3")):
+        with pytest.raises(ValueError, match=message):
+            start(**{k: v for k, v in good.items() if k != missing})
+
+
+def test_vercel_and_docker_install_the_same_packages():
+    root = Path(__file__).parents[1]
+    listed = tomllib.loads((root / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert listed == (root / "requirements.txt").read_text().split()
+
+
+def test_vercel_connects_to_supabase_safely():
+    url = "postgresql+psycopg://u:p@aws-0-ap-south-1.pooler.supabase.com:{}/postgres"
+    here = connection_options(Settings.model_construct(vercel="", database_url=url.format(5432)))
+    assert here == {}  # Docker sets the certificate itself
+    there = connection_options(Settings.model_construct(vercel="1", database_url=url.format(6543)))
+    assert there["prepare_threshold"] is None and there["sslmode"] == "verify-full"
+    assert "BEGIN CERTIFICATE" in Path(there["sslrootcert"]).read_text()
+
+
+def test_the_visitors_address_comes_from_vercel_only_on_vercel(monkeypatch):
+    request = Request({
+        "type": "http", "client": ("10.0.0.1", 1), "headers": [(b"x-forwarded-for", b"203.0.113.9, 10.0.0.1")]
+    })  # fmt: skip
+    assert address_of(request) == "10.0.0.1"  # elsewhere anyone could write that header
+    monkeypatch.setattr(auth, "get_settings", lambda: Settings.model_construct(vercel="1"))
+    assert address_of(request) == "203.0.113.9"

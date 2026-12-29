@@ -96,6 +96,8 @@ def set_cookie(response: Response, token: str) -> None:
 
 
 def address_of(request: Request) -> str | None:
+    if get_settings().vercel:  # there, every visitor comes through Vercel, which writes this header itself
+        return request.headers.get("x-forwarded-for", "").split(",")[0].strip() or None
     return request.client.host if request.client else None
 
 

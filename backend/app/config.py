@@ -6,12 +6,14 @@ from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_SECRET = "dev-only-secret-change-me"  # noqa: S105
+DEMO_PASSWORD = "demo-password-123"  # noqa: S105
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     environment: str = "development"
+    vercel: str = ""  # set by Vercel itself
     database_url: str = "postgresql+psycopg://gem:gem@localhost:5432/gem_bids"
     db_connections: int = 20  # the most that one process opens at the same time
     secret_key: str = DEV_SECRET
@@ -67,7 +69,8 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.environment == "production"
+        # A Vercel address is open to everyone, so test settings are never accepted there.
+        return self.environment == "production" or bool(self.vercel)
 
     @model_validator(mode="after")
     def refuse_unsafe_production(self) -> "Settings":
@@ -84,6 +87,8 @@ class Settings(BaseSettings):
                 raise ValueError("LLM_PROVIDER=mock is for tests only")
             if self.smtp_password and self.smtp_security == "none":
                 raise ValueError("SMTP_SECURITY=none would send the mail password unprotected")
+        if self.vercel and self.storage_backend != "s3":
+            raise ValueError("STORAGE_BACKEND must be s3 on Vercel, which does not keep files")
         if self.storage_backend == "s3" and not self.s3_bucket:
             raise ValueError("S3_BUCKET is required when STORAGE_BACKEND=s3")
         return self
