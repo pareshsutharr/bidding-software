@@ -35,6 +35,7 @@ def bid(word: str, index: int) -> dict[str, Any]:
         "detailsParsed": True,
         "emdRequired": True,
         "emdAmount": 18960,
+        "requiredDocumentsText": "Experience Criteria,Bidder Turnover,Certificate (Requested in ATC)",
         "boqLineItems": [{"itemNumber": "1", "title": word, "quantity": "10", "unit": "pieces"}],
     }
 

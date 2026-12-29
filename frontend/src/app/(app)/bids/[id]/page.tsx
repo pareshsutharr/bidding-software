@@ -16,6 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, errorText } from "@/lib/api";
 import { formatBidDate, formatBidType, formatChange, formatDateTime, formatMoney, formatNumber, formatStatus } from "@/lib/format";
 import type { AuditEvent, BidAction, BidDetail, Person } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { ScoreTable } from "../../scoring/score-table";
 import { CatalogueTab } from "./catalogue-tab";
 import { DetailsTab } from "./details-tab";
@@ -37,6 +38,7 @@ function listOf(status: string): [string, string] {
   return status === "CANCELLED" ? ["/bids?closing=all", "Back to the list"] : ["/my-tenders", "Back to the board"];
 }
 const NO_DIALOG = new Set(["shortlist", "restore"]);
+const LONG_TITLE = 120; // about two lines. Some buyers put 40 items in it
 
 export default function BidPage() {
   const { id } = useParams<{ id: string }>();
@@ -45,6 +47,7 @@ export default function BidPage() {
   const asked = useSearchParams().get("tab") ?? "";
   const [tab, setTab] = useState(TABS.includes(asked) ? asked : "overview");
   const requirements = useRequirements(id);
+  const [wholeTitle, setWholeTitle] = useState(false);
   const open = requirements.data?.filter((r) => r.status !== "available" && r.status !== "not_needed").length ?? 0;
   useFinishedReads(id);
   const [asking, setAsking] = useState<BidAction | null>(null);
@@ -113,7 +116,8 @@ export default function BidPage() {
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
           <div className="min-w-0 flex-1 basis-80">
             <p className="flex flex-wrap items-center gap-2 text-muted-foreground"><StatusBadge status={b.status} />{b.priority && <Chip tone={b.priority === "high" ? "red" : b.priority === "medium" ? "amber" : "slate"} className="capitalize">{b.priority} priority</Chip>}<span className="tabular-nums">{b.bid_number}</span>{b.is_mock && <MockBadge />}</p>
-            <h1 className="mt-2 text-xl font-semibold tracking-tight break-words sm:text-[1.375rem]">{b.title ?? "Item not known"}</h1>
+            <h1 className={cn("mt-2 text-xl font-semibold tracking-tight break-words sm:text-[1.375rem]", !wholeTitle && "line-clamp-2")}>{b.title ?? "Item not known"}</h1>
+            {(b.title?.length ?? 0) > LONG_TITLE && <button type="button" className="text-xs text-primary underline" aria-expanded={wholeTitle} onClick={() => setWholeTitle(!wholeTitle)}>{wholeTitle ? "Show less" : "Show the whole title"}</button>}
             <p className="mt-1 text-muted-foreground">{[b.organisation ?? b.ministry ?? "Buyer not known", b.city, b.state].filter(Boolean).join(" · ")}</p>
           </div>
           <div className="panel flex divide-x">

@@ -169,6 +169,8 @@ test("one button fetches the bids of every active keyword", async ({ page }) => 
     await page.goto(`/bids?closing=all&q=${id}`);
     await page.getByRole("link", { name: `Sofa ${id} model 1`, exact: true }).click();
     await expect(page.getByText("₹18,960").first()).toBeVisible();
+    await page.getByRole("tab", { name: /^Requirements \(3\)/ }).click(); // the checklist is there without a PDF
+    await expect(page.getByText("Turnover certificate · Compulsory · From GeM, by Fetch bids")).toBeVisible();
   } finally {
     await restore();
   }
