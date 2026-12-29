@@ -1,0 +1,47 @@
+# The database at Supabase instead of on this computer, on top of compose.yaml.
+# scripts/move-to-supabase.sh moves the data and writes these lines to .env:
+#   COMPOSE_FILE=compose.yaml:compose.supabase.yaml   (on a server: compose.yaml:compose.prod.yaml:compose.supabase.yaml)
+#   SUPABASE_DB_HOST, SUPABASE_DB_USER and SUPABASE_DB_PASSWORD
+x-backend: &backend
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://${SUPABASE_DB_USER:?Set SUPABASE_DB_USER in .env}:${SUPABASE_DB_PASSWORD:?Set SUPABASE_DB_PASSWORD in .env}@${SUPABASE_DB_HOST:?Set SUPABASE_DB_HOST in .env}:5432/postgres
+    # Encrypted, and only to a server that proves it is Supabase.
+    PGSSLMODE: verify-full
+    PGSSLROOTCERT: /etc/supabase-ca.crt
+    # Supabase's smallest size allows 15 connections in all, shared by everything here.
+    DB_CONNECTIONS: 8
+  volumes:
+    - ./certs/supabase-ca.crt:/etc/supabase-ca.crt:ro
+
+services:
+  # The old database stays as it was on the day of the move, and is not started.
+  db:
+    profiles: [local-db]
+
+  setup:
+    <<: *backend
+    depends_on: !reset {}
+
+  api:
+    <<: *backend
+
+  worker:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      DB_CONNECTIONS: 4
+
+  # Only started by the backup and restore scripts. Its version must not be older than Supabase's.
+  dbtools:
+    image: postgres:17
+    profiles: [tools]
+    entrypoint: []
+    environment:
+      PGHOST: ${SUPABASE_DB_HOST}
+      PGUSER: ${SUPABASE_DB_USER}
+      PGPASSWORD: ${SUPABASE_DB_PASSWORD}
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /etc/supabase-ca.crt
+    volumes:
+      - ./certs/supabase-ca.crt:/etc/supabase-ca.crt:ro

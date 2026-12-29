@@ -1,0 +1,95 @@
+# Local setup. Start everything with: docker compose up --build
+# Ports are open to this computer only. For a server, see docs/server-setup.md.
+name: gem-bids
+
+x-backend: &backend
+  build: ./backend
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://gem:${DB_PASSWORD:-gem}@db:5432/gem_bids
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    SECRET_KEY: ${SECRET_KEY:-dev-only-secret-change-me}
+    STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+    LOCAL_STORAGE_PATH: /data
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-ap-south-1}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+    KEEP_BID_PDFS: ${KEEP_BID_PDFS:-false}
+    APIFY_TOKEN: ${APIFY_TOKEN:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+    LLM_MODEL: ${LLM_MODEL:-claude-opus-5-6}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    AI_READS_PER_DAY: ${AI_READS_PER_DAY:-50}
+    APP_URL: ${APP_URL:-http://localhost:3000}
+    BACKUP_WARN_HOURS: ${BACKUP_WARN_HOURS:-48}
+    EMAIL_FROM: ${EMAIL_FROM:-}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+    SMTP_USERNAME: ${SMTP_USERNAME:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+    BOOTSTRAP_COMPANY: ${BOOTSTRAP_COMPANY:-My Company}
+    BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+    BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+  volumes:
+    - files:/data
+  # The app needs no special rights, so a break-in could not use any.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: gem
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-gem}
+      POSTGRES_DB: gem_bids
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gem -d gem_bids -h 127.0.0.1"]
+      interval: 3s
+      retries: 20
+
+  setup:
+    <<: *backend
+    command: sh -c "alembic upgrade head && python -m app.bootstrap"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      retries: 12
+
+  worker:
+    <<: *backend
+    command: python -m app.worker
+    restart: unless-stopped
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  web:
+    build: ./frontend
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db:
+  files:

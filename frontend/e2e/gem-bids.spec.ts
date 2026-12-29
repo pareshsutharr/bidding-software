@@ -1,0 +1,248 @@
+import { expect, test, type Page } from "@playwright/test";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gemPdf, pdf } from "./pdf";
+
+// The app under test must run with LLM_PROVIDER=mock: an invented reader that costs nothing. GeM itself is never opened.
+const HEADERS = { "X-Requested-With": "gem-bids" };
+
+async function login(page: Page, who: string) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(`${who}@example.com`);
+  await page.getByLabel("Password").fill("demo-password-123");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await page.waitForURL((url) => url.pathname !== "/login");
+}
+/** The page for files. Each file has its own row there, the newest first. */
+async function openUploads(page: Page) {
+  await login(page, "executive");
+  await page.goto("/uploads");
+  const row = (name: string) => page.getByRole("list", { name: "Recent uploads" }).getByRole("listitem").filter({ hasText: name });
+  return { choose: page.getByLabel("Choose bid files"), row };
+}
+const file = (name: string, ...lines: string[]) => ({ name, mimeType: "application/pdf", buffer: pdf(...lines) });
+/** What a person downloads from GeM: rows with borders, items, consignees and the buyer's terms. */
+const fromGem = (name: string, number: string, id: string) => ({
+  name,
+  mimeType: "application/pdf",
+  buffer: gemPdf([
+    `Bid Number: ${number}`,
+    "Dated: 23-12-2029",
+    ["Bid End Date/Time", "04-01-2030 15:00:00"],
+    ["Bid Offer Validity (From End Date)", "180 (Days)"],
+    ["Ministry/State Name", "Ministry Of Testing"],
+    ["Total Quantity", "25"],
+    ["Item Category", `Steel chair ${id} (Q2)`],
+    ["Document required from seller", "Experience Criteria,OEM Authorization Certificate"],
+    ["RA Qualification Rule", "H1-Highest Priced Bid Elimination"],
+    ["EMD Amount", "18960"],
+    `Steel chair ${id} ( 25 pieces )`,
+    "Technical Specifications",
+    ["Specification Name", "Bid Requirement (Allowed Values)"],
+    ["Seat width", "450 mm"],
+    ["Seat material", "Mesh"],
+    "Consignees/Reporting Officer and Quantity",
+    ["S.No.", "Consignee Reporting/Officer", "Address", "Quantity", "Delivery Days"],
+    ["1", "A Tester", "462022,Test Store", "25", "45"],
+    "Buyer Added Bid Specific Terms and Conditions",
+    "1. Generic",
+    "OPTION CLAUSE: The Purchaser may change the quantity by 25 percent.",
+    "Disclaimer",
+  ]),
+});
+
+test("PDFs downloaded from GeM become full tenders", async ({ page }) => {
+  test.setTimeout(120_000); // the app removes a PDF up to half a minute after it was read
+  const id = String(Date.now()).slice(-8);
+  const { choose, row } = await openUploads(page);
+  await choose.setInputFiles([fromGem(`one-${id}.pdf`, `GEM/2026/B/5${id}`, id), file(`scan-${id}.pdf`, `no number ${id}`), { name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("not a pdf") }]);
+  await expect(page.getByText(/notes.pdf: /)).toBeVisible();
+  const [one, scan] = [row(`one-${id}.pdf`), row(`scan-${id}.pdf`)];
+  await expect(one.getByText("Read", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(one.getByText(/^1 page: \d+ details, 1 item, 2 documents to give, 1 term$/)).toBeVisible();
+  await scan.getByLabel(`Bid number for scan-${id}.pdf`).fill(`GEM/2026/B/6${id}`);
+  await scan.getByRole("button", { name: "Save" }).click();
+  await expect(scan.getByText("Filed, not read")).toBeVisible({ timeout: 30_000 });
+  await expect(scan.getByText(/usual bid layout/)).toBeVisible();
+
+  await page.goto(`/bids?closing=all&q=${id}`);
+  await page.getByRole("link", { name: `Steel chair ${id}`, exact: true }).click();
+  await expect(page.getByText("04 Jan 2030, 15:00 IST").first()).toBeVisible();
+  await expect(page.getByText("₹18,960").first()).toBeVisible();
+
+  await page.getByRole("tab", { name: "Details" }).click();
+  const items = page.getByRole("region", { name: "BOQ items" });
+  await items.getByText("2 specifications").click();
+  await expect(items.getByText("450 mm")).toBeVisible();
+  await expect(items.getByText("A Tester, 462022,Test Store")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Everything else in the bid PDF" }).getByText("H1-Highest Priced Bid Elimination")).toBeVisible();
+  await expect(page.getByText(/OPTION CLAUSE: The Purchaser may change/)).toBeVisible();
+  await expect(page.getByText("Madhya Pradesh").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Requirements" }).click();
+  await expect(page.getByText("OEM Authorization Certificate").first()).toBeVisible();
+  await page.getByRole("tab", { name: "Documents" }).click();
+  await expect(page.getByText(/^Read in full .* 1 page:/)).toBeVisible();
+
+  // Nothing in it needs a person, so the PDF goes. What was read stays, and the PDF can be brought back.
+  await expect(async () => {
+    await page.reload();
+    await page.getByRole("tab", { name: "Documents" }).click();
+    await expect(page.getByText(/read, then removed/)).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Details" }).click();
+  await expect(page.getByText(/^Bid PDF, page 1$/).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "page 1", exact: true })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Requirements" }).click();
+  await expect(page.getByText(/From the bid PDF · page 1/).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Documents" }).click();
+  await page.getByLabel("Add a PDF to this tender").setInputFiles(fromGem("again.pdf", `GEM/2026/B/5${id}`, id));
+  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(page.getByText(/original kept/)).toBeVisible();
+});
+
+test("AI reads an uploaded PDF only when it is asked for", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = String(Date.now()).slice(-8);
+  const { choose, row } = await openUploads(page);
+  const ai = page.getByLabel(/Also read each PDF with AI/);
+  await expect(ai).not.toBeChecked();
+  await choose.setInputFiles(file(`plain-${id}.pdf`, `Bid Number: GEM/2026/B/7${id}`, "Items: Not to be read"));
+  await expect(row(`plain-${id}.pdf`).getByText("Filed, not read")).toBeVisible({ timeout: 30_000 });
+  await ai.check();
+  await choose.setInputFiles(file(`old-${id}.pdf`, `Bid Number: GEM/2026/B/8${id}`, `Items: Old scan ${id}`));
+  await expect(row(`old-${id}.pdf`).getByText("Read", { exact: true })).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await row(`plain-${id}.pdf`).getByRole("link", { name: `GEM/2026/B/7${id}` }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText("Not to be read")).toHaveCount(0);
+});
+
+// Start the api and the worker with APIFY_TOKEN=e2e and APIFY_URL set to `python -m tests.fake_apify`, which costs nothing.
+const FETCH = process.env.E2E_APIFY;
+
+/** Leaves only these keywords active, and room in the limits. Gives back a way to put the others on again. */
+async function onlyKeywords(page: Page, ...texts: string[]) {
+  await login(page, "admin");
+  const limits = await page.request.put("/api/gem/settings", { headers: HEADERS, data: { enabled: true, daily_limit_usd: "50", monthly_limit_usd: "500" } });
+  expect(limits.ok()).toBe(true);
+  await page.context().clearCookies();
+  await login(page, "manager");
+  type Keyword = { id: number; text: string; category: string | null; match: string; exclude: string[]; enabled: boolean };
+  const all: Keyword[] = (await (await page.request.get("/api/keywords")).json()).items.filter((k: Keyword) => k.enabled);
+  const set = async (k: Keyword, enabled: boolean) => {
+    const { id, text, category, match, exclude } = k;
+    expect((await page.request.put(`/api/keywords/${id}`, { headers: HEADERS, data: { text, category, match, exclude, enabled } })).ok()).toBe(true);
+  };
+  for (const k of all) await set(k, false);
+  const mine: number[] = [];
+  for (const text of texts) mine.push((await (await page.request.post("/api/keywords", { headers: HEADERS, data: { text } })).json()).id);
+  return async () => {
+    for (const id of mine) await page.request.delete(`/api/keywords/${id}`, { headers: HEADERS });
+    for (const k of all) await set(k, true);
+  };
+}
+
+test("one button fetches the bids of every active keyword", async ({ page }) => {
+  test.skip(!FETCH, "E2E_APIFY is not set");
+  test.setTimeout(90_000);
+  const id = String(Date.now()).slice(-8);
+  const restore = await onlyKeywords(page, `Sofa ${id}`, `Towel ${id}`);
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Fetch bids" }).click();
+    const dialog = page.getByRole("dialog", { name: "Fetch bids from GeM" });
+    await expect(dialog.getByText("active keywords (2)")).toBeVisible();
+    await expect(dialog.getByRole("button")).toHaveCount(3); // Cancel, Start fetching, and the x of every window
+    await dialog.getByRole("button", { name: "Start fetching" }).click();
+    await expect(dialog.getByText(`“Sofa ${id}”, keyword 1 of 2`)).toBeVisible();
+    await dialog.getByRole("button", { name: "Close window" }).click();
+    await expect(page.getByRole("button", { name: "Fetching bids…" })).toBeVisible();
+    await page.getByRole("link", { name: "Tender Inbox", exact: true }).click(); // it fills by itself, without a reload
+    await expect(page.getByRole("link", { name: `Sofa ${id} model 1`, exact: true })).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByRole("link", { name: `Towel ${id} model 3`, exact: true })).toBeVisible({ timeout: 45_000 });
+    await page.getByRole("button", { name: "Fetch bids" }).click();
+    await expect(dialog.getByText(/^Finished, /)).toBeVisible({ timeout: 25_000 });
+    await expect(dialog.getByText(/^6 new bids, 0 already here\./)).toBeVisible();
+    await dialog.getByRole("button", { name: "Start fetching" }).click();
+    await expect(dialog.getByText(/fetched minutes ago/)).toBeVisible();
+    await page.goto(`/bids?closing=all&q=${id}`);
+    await page.getByRole("link", { name: `Sofa ${id} model 1`, exact: true }).click();
+    await expect(page.getByText("₹18,960").first()).toBeVisible();
+  } finally {
+    await restore();
+  }
+});
+
+test("fetching can be stopped, and says so when GeM refuses", async ({ page }) => {
+  test.skip(!FETCH, "E2E_APIFY is not set");
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = String(Date.now()).slice(-8);
+  const restore = await onlyKeywords(page, `slow ${id}`);
+  let again = async () => {};
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Fetch bids" }).click();
+    const dialog = page.getByRole("dialog", { name: "Fetch bids from GeM" });
+    await dialog.getByRole("button", { name: "Start fetching" }).click();
+    await expect(dialog.getByText(/^[1-9] new bids?, /)).toBeVisible({ timeout: 25_000 });
+    const box = await dialog.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    await dialog.getByRole("button", { name: "Stop" }).click();
+    await expect(dialog.getByText("Someone pressed Stop.")).toBeVisible({ timeout: 30_000 });
+
+    again = await onlyKeywords(page, `blocked ${id}`);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Fetch bids" }).click();
+    await dialog.getByRole("button", { name: "Start fetching" }).click();
+    await expect(dialog.getByText("GeM did not let Apify in. Try again later.")).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByRole("button", { name: "Start fetching" })).toBeEnabled();
+
+    await page.context().clearCookies();
+    await login(page, "admin");
+    await page.goto("/settings?tab=sources");
+    const runs = page.getByRole("list", { name: "Last runs" });
+    await expect(runs.getByText("Failed: GeM did not let Apify in. Try again later.").first()).toBeVisible();
+    await page.getByLabel("Most in a day (US$)").fill("49.50");
+    await page.getByRole("button", { name: "Save limits" }).click();
+    await expect(page.getByText("Saved.")).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Most in a day (US$)")).toHaveValue("49.50");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.context().clearCookies();
+    await login(page, "manager");
+  } finally {
+    await again();
+    await restore();
+  }
+});
+
+// Start the api and the worker with DOWNLOADS_PATH set to an empty folder, and give the same folder here.
+const DOWNLOADS = process.env.E2E_DOWNLOADS;
+
+test("a PDF from the Downloads folder comes in by itself while the switch is on", async ({ page }) => {
+  test.skip(!DOWNLOADS, "E2E_DOWNLOADS is not set");
+  test.setTimeout(120_000);
+  const id = String(Date.now()).slice(-7);
+  const [before, after] = [`8${id}`, `9${id}`].map((n) => ({ number: `GEM/2026/B/${n}`, file: join(DOWNLOADS!, `GeM-Bidding-${n}.pdf`) }));
+  writeFileSync(before.file, fromGem("", before.number, `old ${id}`).buffer); // downloaded before it was turned on
+  await login(page, "executive");
+  await page.request.put("/api/gem-downloads", { headers: HEADERS, data: { enabled: false } });
+  const { row } = await openUploads(page);
+  const watch = page.getByRole("switch", { name: "Watch the Downloads folder" });
+  await expect(watch).not.toBeChecked();
+  await watch.click();
+  await expect(watch).toBeChecked();
+  await expect(row(before.number).getByText("Read", { exact: true })).toBeVisible({ timeout: 50_000 });
+  writeFileSync(after.file, fromGem("", after.number, id).buffer);
+  await expect(row(after.number).getByText("Read", { exact: true })).toBeVisible({ timeout: 50_000 });
+  expect(existsSync(before.file) && existsSync(after.file)).toBe(true);
+  await watch.click();
+  await expect(watch).not.toBeChecked();
+  await row(after.number).getByRole("link", { name: after.number }).click();
+  await expect(page.getByText("₹18,960").first()).toBeVisible();
+  rmSync(before.file);
+  rmSync(after.file);
+});
