@@ -1,3 +1,4 @@
+import { Chip } from "@/components/common";
 import { cn } from "@/lib/utils";
 
 const TONES: Record<string, string> = {
@@ -13,6 +14,11 @@ export function ScoreBadge({ total, level }: { total: number | null; level: stri
       {total}/100 · {level}
     </span>
   );
+}
+
+/** Explains why a tender stands above others with more points. */
+export function OursBadge({ show }: { show: boolean }) {
+  return show ? <Chip tone="green">Only our products</Chip> : null;
 }
 
 export function MatchReasons({ reasons }: { reasons: string[] }) {

@@ -32,6 +32,7 @@ export type BidRow = {
   score_total: number | null;
   score_level: string | null;
   match_reasons: string[];
+  only_our_products: boolean;
   decision_reason: string | null;
 };
 
@@ -216,7 +217,7 @@ export type Scoring = {
 export type BidScore = {
   total: number;
   level: string;
-  lines: { key: string; name: string; result: "yes" | "no" | "unknown"; points: number; weight: number; note: string }[];
+  lines: { key: string; name: string; result: "yes" | "partly" | "no" | "unknown"; points: number; weight: number; note: string }[];
   computed_at: string;
 };
 export type Dashboard = {

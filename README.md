@@ -37,10 +37,10 @@ Not built: alerts by WhatsApp, fetching on a schedule, and other connections.
 ## Finding and scoring tenders
 
 1. **Keywords & Criteria**: add the products you sell. Choose "Contains" or "Exact word", and list words to leave out. An admin enters the company profile and sets how many of the 100 points each rule is worth.
-2. **Tender Inbox**: open tenders, best score first, with the reason each one matched. Accept moves one to My Tenders. Reject needs a reason.
+2. **Tender Inbox**: open tenders. Those with only our products come first, marked "Only our products", then the best score, with the reason each one matched. Accept moves one to My Tenders. Reject needs a reason.
 3. **My Tenders**: a board and a table of accepted tenders. Manager approval is still needed before preparation starts.
 4. **Rejected & Auctions**: rejected tenders, which can go back to the inbox, and reverse auctions (`GEM/2026/R/...`).
-5. **Tender Scoring**: every rule for every tender. "Needs info" means a value is missing. It gives no points, but is not a failed check.
+5. **Tender Scoring**: every rule for every tender. "Needs info" means a value is missing. It gives no points, but is not a failed check. "Partly" on Product category means only some of the items are our products: 5 of 20 items earn a quarter of the points, so tenders for our own products come before long mixed lists.
 
 Scores are plain rules, not AI. They update within a minute when a tender, keyword or rule changes.
 
@@ -137,7 +137,7 @@ This works on the computer you browse on.
 
 1. **Documents**: add your company papers once. Enter each expiry date and verify it. A new version keeps the old file, and must be verified again.
 2. **Read a bid PDF**: add the PDF on a tender's Documents tab. A bid PDF from GeM is read in full at once, at no cost (see "What is read"). For a scan or the buyer's own file, press "Read with AI". From AI, only values whose words were found in the PDF fill blank fields. Anything else is shown for you to check, and is not used.
-3. **Requirements**: every paper the buyer asks for, with the library document that seems to fit. A person confirms each one. A paper must be valid until the bid closes.
+3. **Requirements**: every paper the buyer asks for, with the library document that seems to fit. The list comes with "Fetch bids", so it is there before the PDF is; reading the PDF adds the page of each one. A paper named after the bid's own product comes first, so name them like "Past Performance - Towel". A person confirms each one. A paper must be valid until the bid closes.
 4. **Letter for added terms (ATC)**: a draft on your letterhead (Settings, Letterhead). It is never signed by the app. Print, sign and upload it.
 5. **Submission Package**: one PDF for each section, and a ZIP. It is blocked until every compulsory paper is settled, and is marked out of date when anything changes.
 

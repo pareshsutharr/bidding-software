@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -67,7 +68,7 @@ class Weights(BaseModel):
 class Line(BaseModel):
     key: str
     name: str
-    result: Literal["yes", "no", "unknown"]
+    result: Literal["yes", "partly", "no", "unknown"]
     points: int
     weight: int
     note: str
@@ -82,6 +83,12 @@ class Score(BaseModel):
 
 def _squash(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+# GeM joins items with a bare comma. "Sheeting, Tickings and Bedsheets" and "1,000 mm" are one item each.
+_NEXT_ITEM = re.compile(r"(?<!\d),(?=\S)|,(?=[^\s\d])")
+# "Custom Bid for Services - washing of bed sheets": the item is the service, not the bed sheets.
+_SERVICE = re.compile(r"([^-]*\bservices?\b[^-]*) - ")
 
 
 def has_word(text: str, word: str) -> bool:
@@ -103,11 +110,20 @@ def bid_text(bid: Bid, facts: dict[str, Any]) -> str:
     return _squash(" ; ".join(filter(None, [bid.title, bid.category, *lines])))
 
 
+def bid_items(bid: Bid, facts: dict[str, Any]) -> list[str]:
+    """Every item the bid lists. GeM cuts a long title short, so longer line items are used instead."""
+    title = _squash(bid.title or bid.category or "")
+    listed = [item for part in _NEXT_ITEM.split(title) if (item := part.strip(" ,"))]
+    boq = [_squash(line.get("title") or "") for line in facts.get("boq") or [] if isinstance(line, dict)]
+    return max([item for item in boq if item], listed, key=len)
+
+
 def score_bid(
     bid: Bid, facts: dict[str, Any], keywords: list[Keyword], profile: Profile, weights: Weights
 ) -> Score:
     text = bid_text(bid, facts)
     matched = [{"id": k.id, "text": k.text, "why": why} for k in keywords if (why := match_keyword(text, k))]
+    ours, share = _category(bid_items(bid, facts), profile)
     checks = {
         "keyword": (
             ("unknown", "Items are not known")
@@ -116,7 +132,7 @@ def score_bid(
             if matched
             else ("no", "No active keyword matches")
         ),
-        "category": _category(text, profile),
+        "category": ours,
         "location": _location(bid, profile),
         "turnover": _at_least(profile.yearly_turnover, facts.get("minimum_turnover"), "turnover", "₹"),
         "experience": _at_least(profile.experience_years, facts.get("experience_years"), "experience"),
@@ -131,7 +147,7 @@ def score_bid(
             result=result,
             note=note,
             weight=getattr(weights, key),
-            points=getattr(weights, key) if result == "yes" else 0,
+            points=_points(getattr(weights, key), result, share),
         )
         for key, (result, note) in checks.items()
     ]
@@ -143,13 +159,26 @@ def score_bid(
 Check = tuple[str, str]
 
 
-def _category(text: str, profile: Profile) -> Check:
+def _points(weight: int, result: str, share: Fraction) -> int:
+    """All the points for "yes". "Partly" earns the share of the items that are ours, to the nearest point."""
+    return weight if result == "yes" else int(weight * share + Fraction(1, 2)) if result == "partly" else 0
+
+
+def _category(items: list[str], profile: Profile) -> tuple[Check, Fraction]:
+    """How much of the bid is ours, so a long mixed list with one towel in it ranks below a towel bid."""
     if not profile.product_lines:
-        return "unknown", "Product lines are not entered in the company profile"
-    if not text:
-        return "unknown", "Items are not known"
-    hit = next((p for p in profile.product_lines if has_word(text, p)), None)
-    return ("yes", hit) if hit else ("no", "Not one of our product lines")
+        return ("unknown", "Product lines are not entered in the company profile"), Fraction(0)
+    if not items:
+        return ("unknown", "Items are not known"), Fraction(0)
+    names = [service[1] if (service := _SERVICE.match(item)) else item for item in items]
+    found = [next((p for p in profile.product_lines if has_word(name, p)), None) for name in names]
+    hits = [hit for hit in found if hit]
+    if not hits:
+        return ("no", "Not one of our product lines"), Fraction(0)
+    ours = ", ".join(dict.fromkeys(hits))
+    if len(hits) == len(items):
+        return ("yes", ours), Fraction(1)
+    return ("partly", f"{len(hits)} of the {len(items)} items: {ours}"), Fraction(len(hits), len(items))
 
 
 def _location(bid: Bid, profile: Profile) -> Check:
@@ -206,6 +235,11 @@ def _emd(bid: Bid, facts: dict[str, Any], profile: Profile) -> Check:
     if profile.max_emd is None:
         return "unknown", "Our EMD limit is not entered in the company profile"
     return ("yes" if bid.emd_amount <= profile.max_emd else "no"), f"EMD ₹{bid.emd_amount:f}"
+
+
+# Tenders with nothing but our own products come first, even when missing terms keep their score low.
+ONLY_OURS = func.coalesce(BidScore.lines.contains([{"key": "category", "result": "yes"}]), False)
+OURS_FIRST = (ONLY_OURS.desc(), BidScore.total.desc().nulls_last(), Bid.closes_at.asc().nulls_last(), Bid.id)
 
 
 # --- keeping saved scores current -------------------------------------------------------------------

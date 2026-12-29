@@ -208,7 +208,7 @@ def dashboard(user: Viewer, db: Db) -> Dashboard:
         .join(BidScore, BidScore.bid_id == Bid.id)
         .options(joinedload(Bid.owner), joinedload(Bid.score))
         .where(mine, VIEWS["inbox"], still_open, BidScore.total >= scoring.MEDIUM)
-        .order_by(BidScore.total.desc(), Bid.closes_at.asc().nulls_last(), Bid.id)
+        .order_by(*scoring.OURS_FIRST)
         .limit(5)
     ).all()
     return Dashboard(

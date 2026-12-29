@@ -9,7 +9,7 @@ import { TenderButtons } from "@/components/add-tender";
 import { Deadline, Empty, ErrorState, Known, Loading, MockBadge, PageHeader } from "@/components/common";
 import { Pager } from "@/components/pager";
 import { ReasonDialog } from "@/components/reason-dialog";
-import { MatchReasons, ScoreRing } from "@/components/score";
+import { MatchReasons, OursBadge, ScoreRing } from "@/components/score";
 import { useCan } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -25,7 +25,7 @@ export default function InboxPage() {
   const [show, setShow] = useState("true");
   const [page, setPage] = useState(1);
   const [rejecting, setRejecting] = useState<BidRow | null>(null);
-  const query = `view=inbox&sort=score&descending=true&page_size=${SIZE}&page=${page}${show === "all" ? "" : `&matched=${show}`}`;
+  const query = `view=inbox&sort=ours_first&page_size=${SIZE}&page=${page}${show === "all" ? "" : `&matched=${show}`}`;
   const bids = useQuery({ queryKey: ["bids", "inbox", query], queryFn: () => api<BidPage>(`/bids?${query}`), placeholderData: keepPreviousData });
   const decide = useMutation({
     mutationFn: ({ bid, action, reason }: { bid: BidRow; action: "shortlist" | "exclude"; reason?: string }) =>
@@ -41,7 +41,7 @@ export default function InboxPage() {
 
   return (
     <>
-      <PageHeader title="Tender Inbox" description="Open tenders waiting for your decision, best score first. Accept moves one to My Tenders. Reject moves it to Rejected & Auctions."><TenderButtons /></PageHeader>
+      <PageHeader title="Tender Inbox" description="Open tenders waiting for your decision. Those with only our products come first, then the best score. Accept moves one to My Tenders. Reject moves it to Rejected & Auctions."><TenderButtons /></PageHeader>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <Tabs value={show} onValueChange={(v) => { setShow(String(v)); setPage(1); }}>
         <TabsList aria-label="Show">
@@ -63,7 +63,7 @@ export default function InboxPage() {
               <div className="min-w-0 space-y-1">
                 <Link href={`/bids/${b.id}`} className="line-clamp-2 font-medium hover:text-primary hover:underline">{b.title ?? "Item not known"}</Link>
                 <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{b.bid_number} {b.is_mock && <MockBadge />} {b.organisation ?? b.ministry ?? "Buyer not known"}</p>
-                <MatchReasons reasons={b.match_reasons} />
+                <div className="flex flex-wrap items-center gap-1"><OursBadge show={b.only_our_products} /><MatchReasons reasons={b.match_reasons} /></div>
               </div>
               </div>
               <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs"><dt className="text-muted-foreground">Quantity</dt><dd><Known value={formatNumber(b.quantity)} /></dd><dt className="text-muted-foreground">Value</dt><dd><Known value={formatMoney(b.estimated_value)} /></dd></dl>

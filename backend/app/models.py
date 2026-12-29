@@ -251,6 +251,11 @@ class Bid(Base):
         return self.score.level if self.score else None
 
     @property
+    def only_our_products(self) -> bool:
+        lines = self.score.lines if self.score else []
+        return any(line["key"] == "category" and line["result"] == "yes" for line in lines)
+
+    @property
     def match_reasons(self) -> list[str]:
         return [m["why"] for m in self.score.matched] if self.score else []
 

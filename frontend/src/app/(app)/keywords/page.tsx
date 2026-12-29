@@ -103,7 +103,7 @@ function KeywordDialog({ keyword, onClose }: { keyword: Keyword | null; onClose:
 
 const RULES: [keyof Scoring["weights"], string, string][] = [
   ["keyword", "Keyword match", "An active keyword matches the items"],
-  ["category", "Product category", "The items contain one of our product lines"],
+  ["category", "Product category", "How many of the items are our product lines: half of them earns half the points"],
   ["location", "Location", "Delivery is in a state we serve"],
   ["turnover", "Minimum turnover", "Our turnover meets the bid's minimum"],
   ["experience", "Past experience", "Our years of experience meet the bid's minimum"],

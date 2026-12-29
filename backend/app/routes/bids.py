@@ -8,7 +8,7 @@ from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
-from app import audit, jobs, workflow
+from app import audit, jobs, scoring, workflow
 from app.bid_files import GONE, removed_files
 from app.bids import FIELD_LABELS, MANUAL_EDIT, BidFields, BidRecord, apply_record, lock_bid, not_hidden
 from app.db import get_db, utcnow
@@ -57,6 +57,7 @@ class BidRow(BaseModel):
     score_total: int | None
     score_level: str | None
     match_reasons: list[str]
+    only_our_products: bool
     decision_reason: str | None = None  # only in the rejected view
 
 
@@ -219,9 +220,10 @@ def apply_filters(query: Select, f: Filters, user: User) -> Select:
 
 
 class ListQuery(Filters):
-    sort: Literal["closes_at", "estimated_value", "quantity", "created_at", "bid_number", "score"] = (
-        "closes_at"
-    )
+    # "ours_first" has one fixed order, so "descending" does not change it.
+    sort: Literal[
+        "closes_at", "estimated_value", "quantity", "created_at", "bid_number", "score", "ours_first"
+    ] = "closes_at"
     descending: bool = False
     page: int = Field(1, ge=1, le=10_000)
     page_size: int = Field(50, ge=1, le=200)
@@ -230,14 +232,17 @@ class ListQuery(Filters):
 @router.get("")
 def list_bids(query: Annotated[ListQuery, Query()], user: Viewer, db: Db) -> BidPage:
     total = db.scalar(apply_filters(select(func.count()).select_from(Bid), query, user)) or 0
-    column = SORTS[query.sort]
-    order = (column.desc() if query.descending else column.asc()).nulls_last()
+    if query.sort == "ours_first":
+        order = scoring.OURS_FIRST
+    else:
+        column = SORTS[query.sort]
+        order = ((column.desc() if query.descending else column.asc()).nulls_last(), Bid.id)
     # Pick the page by id first: sorting whole bids with their scores is slow on the later pages.
     page = apply_filters(select(Bid.id), query, user)
-    if query.sort == "score":
+    if query.sort in ("score", "ours_first"):
         page = page.outerjoin(BidScore, BidScore.bid_id == Bid.id)
     ids = db.scalars(
-        page.order_by(order, Bid.id).limit(query.page_size).offset((query.page - 1) * query.page_size)
+        page.order_by(*order).limit(query.page_size).offset((query.page - 1) * query.page_size)
     ).all()
     found = db.scalars(
         select(Bid).where(Bid.id.in_(ids)).options(joinedload(Bid.owner), joinedload(Bid.score))

@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { BidScore } from "@/lib/types";
 
-const RESULT = { yes: ["Yes", "green"], no: ["No", "red"], unknown: ["Needs info", "amber"] } as const;
+const RESULT = { yes: ["Yes", "green"], partly: ["Partly", "sky"], no: ["No", "red"], unknown: ["Needs info", "amber"] } as const;
 
 export function ScoreTable({ id }: { id: number | string }) {
   const score = useQuery({ queryKey: ["score", String(id)], queryFn: () => api<BidScore | null>(`/bids/${id}/score`) });

@@ -5,7 +5,7 @@ import { AlertTriangle, Ban, Briefcase, CalendarPlus, CircleCheck, CircleHelp, C
 import Link from "next/link";
 import { TenderButtons } from "@/components/add-tender";
 import { Deadline, Empty, ErrorState, Known, Loading, MockBadge, More, PageHeader, Section, StatusBadge } from "@/components/common";
-import { ScoreBadge, ScoreRing } from "@/components/score";
+import { OursBadge, ScoreBadge, ScoreRing } from "@/components/score";
 import { useCan } from "@/components/shell";
 import { Stat, type StatProps } from "@/components/stat";
 import { Timeline } from "@/components/timeline";
@@ -41,7 +41,7 @@ export default function DashboardPage() {
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
           <div className="space-y-6">
             {approvals && approvals.total > 0 && <Group title="Waiting for approval" group={approvals} empty="" />}
-            <Section title="Best open tenders" description="The highest scores that still need a decision" action={<More href="/inbox">View all</More>}>
+            <Section title="Best open tenders" description="Only our products first, then the highest scores" action={<More href="/inbox">View all</More>}>
               {d.top.length === 0 ? <Empty inside>Nothing needs attention. Open tenders with a score of 50 or more show up here.</Empty> : <ul className="divide-y">{d.top.map((b) => <TopTender key={b.id} bid={b} />)}</ul>}
             </Section>
             {can("work_bids") && <Group title="My bids to work on" group={mine} empty="You have no bids in progress." href="/inbox" action="Open the Tender Inbox" />}
@@ -123,7 +123,7 @@ function TopTender({ bid: b }: { bid: BidRow }) {
         <ScoreRing total={b.score_total} level={b.score_level} />
         <span className="min-w-0 flex-1 basis-60">
           <span className="block truncate font-medium">{b.title ?? "Item not known"}</span>
-          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{b.bid_number} {b.is_mock && <MockBadge />} · {b.organisation ?? b.ministry ?? "Buyer not known"}</span>
+          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{b.bid_number} {b.is_mock && <MockBadge />} · {b.organisation ?? b.ministry ?? "Buyer not known"} <OursBadge show={b.only_our_products} /></span>
         </span>
         <Deadline at={b.closes_at} className="sm:text-right" />
       </Link>

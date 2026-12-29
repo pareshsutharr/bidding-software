@@ -178,6 +178,7 @@ def test_views_dashboard_and_sorting(db, company, login, manager, make_bid):
         return [b["id"] for b in client.get(f"/api/bids?{query}").json()["items"]]
 
     assert ids("view=inbox&sort=score&descending=true") == [new.id, low.id]
+    assert ids("view=inbox&sort=ours_first") == [new.id, low.id]
     assert ids("view=inbox&matched=true") == [new.id] and ids("view=inbox&matched=false") == [low.id]
     assert ids("view=mine") == [mine.id] and ids("view=rejected") == [auction.id]
     assert ids("level=high") == []
@@ -228,3 +229,59 @@ def test_the_value_in_use_comes_first_when_sources_differ(db, make_bid):
     emd = next(f for f in compare(mock, []) if f["label"] == "EMD")
     assert emd["values"] == [{"source": "mock", "value": "5"}]
     assert db.query(BidScore).count() == 0
+
+
+@pytest.mark.parametrize(
+    ("title", "boq", "result", "points", "note"),
+    [
+        ("Sofa (V3),Sofa set", [], "yes", 20, "sofa"),
+        ("Sofa,Hot Case,Tea Set,Mug", [], "partly", 5, "1 of the 4 items: sofa"),
+        ("Sofa, chair, pump", ["Sofa", "Chair", "Pump"], "partly", 13, "2 of the 3 items: sofa, chair"),
+        ("Sofa," + ",".join(["Pipe"] * 60), [], "partly", 0, "1 of the 61 items: sofa"),
+        ("Tray,Mug", [], "no", 0, "Not one of our product lines"),
+        # GeM cut the title short, but the line items are complete. And the other way round.
+        ("Sofa,Cha", ["Sofa", "Chair", "Pump", "Mug"], "partly", 10, "2 of the 4 items: sofa, chair"),
+        ("Sofa,Pump", ["Sofa"], "partly", 10, "1 of the 2 items: sofa"),
+        # A comma inside a name does not start a new item.
+        ("Sheeting, Tickings and Bedsheets (V2) as per IS 175,Sofa", [], "yes", 20, "bedsheet, sofa"),
+        ("Cotton Turkish, Honeycomb and Huckaback Sofas (V2)", [], "yes", 20, "sofa"),
+        ("Sofa of 1,200 mm,Chair", [], "yes", 20, "sofa, chair"),
+        # Washing or repairing our products is a service, not a sale of them.
+        ("Custom Bid for Services - Washing of Bedsheet,Custom Bid for Services - Sofa", [], "no", 0, None),
+        ("Facility Management Services - LumpSum Based - Repair of Chairs", [], "no", 0, None),
+        ("Laundry Service - washing, ironing, and return of 2 bedsheets", [], "no", 0, None),
+    ],
+)
+def test_product_points_follow_the_share_of_items_that_are_ours(title, boq, result, points, note):
+    profile = PROFILE.model_copy(update={"product_lines": ["sofa", "chair", "bedsheet"]})
+    _, by = lines(Bid(title=title), {"boq": [{"title": t} for t in boq]}, profile)
+    line = by["category"]
+    assert (line.result, line.points) == (result, points)
+    assert note is None or line.note == note
+
+
+def test_our_own_products_come_first_even_with_fewer_points(db, company, login, manager, make_bid):
+    """The bid's missing terms keep the plain sofa bid low, but it still stands above a long mixed list."""
+    db.add(Keyword(company_id=company.id, text="sofa", match="contains", exclude=[]))
+    scoring.save_scoring(db, company.id, PROFILE, Weights())
+    names = ("Sofa,Mug,Tray,Spoon", "Sofa", "Pump", "Sofa set,Sofa (V3)", "Sofa,Mug")
+    mixed, late, other, soon, unscored = (
+        make_bid("NEW", closes_at=utcnow() + timedelta(days=9 - n)) for n in range(5)
+    )
+    for bid, title in zip((mixed, late, other, soon, unscored), names, strict=True):
+        bid.title = title
+    save_details(db, mixed, APIFY, {"minimum_turnover": Decimal("1"), "experience_years": 1})
+    db.commit()
+    rescore(db)
+    db.delete(db.get(BidScore, unscored.id))
+    db.commit()
+    client = login(manager)
+
+    rows = client.get("/api/bids?view=inbox&sort=ours_first").json()["items"]
+    assert [r["id"] for r in rows] == [soon.id, late.id, mixed.id, other.id, unscored.id]
+    assert [r["only_our_products"] for r in rows] == [True, True, False, False, False]
+    assert rows[2]["score_total"] > rows[0]["score_total"] == rows[1]["score_total"]
+    pages = [client.get(f"/api/bids?view=inbox&sort=ours_first&page_size=2&page={n}") for n in (1, 2, 3)]
+    assert [r["id"] for p in pages for r in p.json()["items"]] == [r["id"] for r in rows]
+    # Dashboard: below 50 points a tender is still not shown there.
+    assert [r["id"] for r in client.get("/api/dashboard").json()["top"]] == [mixed.id]
