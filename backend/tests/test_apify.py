@@ -734,7 +734,13 @@ def test_nothing_but_the_apify_client_can_reach_the_internet_for_bids():
         r"|websockets|playwright|selenium|pyppeteer)\b|socket\.(?:socket|create_connection)",
         re.MULTILINE,
     )
-    assert [f.name for f in files if can_send.search(f.read_text())] == []
+    # One file may: it gets the company's own price sheets, and test_price_sheets.py shows from where.
+    assert [f.name for f in files if can_send.search(f.read_text())] == ["google_sheets.py"]
+    sheets = next(f for f in files if f.name == "google_sheets.py").read_text()
+    assert re.findall(r"httpx2\.(\w+)\(|client\.(\w+)\((.*)\)", sheets) == [
+        ("Client", "", ""),
+        ("", "stream", '"GET", url'),
+    ]
     # One other program may be started: Tesseract on this computer, always with the same words after its name.
     starts = re.compile(
         r"\b(?:subprocess|pty)\b|\bos\.(?:system|popen|exec|spawn|posix_spawn)|create_subprocess"

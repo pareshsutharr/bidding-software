@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellRing, Building2, DatabaseBackup, DownloadCloud, FileText, History, type LucideIcon, Mail, Pencil, Plus, RefreshCw, Smartphone, Sparkles, Tags, Users2 } from "lucide-react";
+import { BellRing, Building2, Database, DatabaseBackup, DownloadCloud, FileText, History, type LucideIcon, Mail, Pencil, Plus, RefreshCw, Smartphone, Sparkles, Tags, Users2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -20,7 +20,7 @@ import { Alerts } from "./alerts";
 import { Backups } from "./backups";
 import { LetterheadForm, Reader } from "./documents";
 import { GemSource } from "./gem";
-import type { Run, Source, User } from "@/lib/types";
+import type { PriceSheet, Run, Source, User } from "@/lib/types";
 
 const ROLES: [string, string][] = [
   ["executive", "Executive: review and prepare bids"],
@@ -28,7 +28,7 @@ const ROLES: [string, string][] = [
   ["admin", "Admin: users and settings only"],
 ];
 
-type Place = { href: string; title: string; text: string; icon: LucideIcon; admin?: boolean };
+type Place = { href: string; title: string; text: string; icon: LucideIcon; admin?: boolean; costs?: boolean; state?: React.ComponentType };
 const PLACES: [string, Place[]][] = [
   ["Finding bids", [
     { href: "/keywords", title: "Keywords", text: "The words the app looks for", icon: Tags },
@@ -36,6 +36,7 @@ const PLACES: [string, Place[]][] = [
     { href: "?tab=sources", title: "Fetching bids", text: "Every morning by itself, and how much it may cost", icon: DownloadCloud, admin: true },
   ]],
   ["Your company", [
+    { href: "/price-database", title: "Price database", text: "Your floor and ceiling prices from Google Sheets", icon: Database, costs: true, state: PriceSheets },
     { href: "?tab=users", title: "People", text: "Who can log in, and what each person may do", icon: Users2, admin: true },
     { href: "?tab=letterhead", title: "Letterhead", text: "Printed on the letters the app writes", icon: FileText, admin: true },
     { href: "/activity", title: "Activity log", text: "Who did what, and when", icon: History },
@@ -57,7 +58,8 @@ const PARTS: Record<string, [string, React.ComponentType]> = {
 };
 
 export default function SettingsPage() {
-  const admin = useCan()("manage_settings");
+  const can = useCan();
+  const admin = can("manage_settings");
   const part = PARTS[useSearchParams().get("tab") ?? ""];
   if (part && !admin) return <Empty href="/settings" action="Back to Settings">Only an admin can change this.</Empty>;
   if (part) {
@@ -75,16 +77,16 @@ export default function SettingsPage() {
       <PageHeader title="Settings" />
       <div className="space-y-6">
         {PLACES.map(([title, places]) => {
-          const shown = places.filter((p) => admin || !p.admin);
+          const shown = places.filter((p) => (admin || !p.admin) && (!p.costs || can("view_costs")));
           return shown.length > 0 && (
             <section key={title} aria-label={title}>
               <h2 className="mb-2.5 font-semibold">{title}</h2>
               <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {shown.map(({ href, title: name, text, icon: Icon }) => (
+                {shown.map(({ href, title: name, text, icon: Icon, state: State }) => (
                   <li key={href}>
                     <Link href={href.startsWith("?") ? `/settings${href}` : href} className="panel flex h-full items-center gap-4 p-4 outline-none transition-colors hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-3 focus-visible:ring-ring/50">
                       <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><Icon className="size-5" /></span>
-                      <span className="min-w-0"><span className="block font-medium">{name}</span><span className="block text-xs text-muted-foreground">{text}</span></span>
+                      <span className="min-w-0"><span className="block font-medium">{name}</span><span className="block text-xs text-muted-foreground">{text}</span>{State && <State />}</span>
                     </Link>
                   </li>
                 ))}
@@ -94,6 +96,16 @@ export default function SettingsPage() {
         })}
       </div>
     </>
+  );
+}
+
+/** Says "Connected" only for a sheet whose prices were really read. */
+function PriceSheets() {
+  const sheets = useQuery({ queryKey: ["price-sheets"], queryFn: () => api<PriceSheet[]>("/price-sheets") });
+  return (
+    <span className="mt-1.5 flex flex-wrap gap-1.5">
+      {sheets.data?.map((s) => <Chip key={s.kind} dot tone={!s.link ? "slate" : s.error ? "red" : "green"}>{s.kind === "floor" ? "Floor" : "Ceiling"}: {!s.link ? "not connected" : s.error ? "last read failed" : "connected"}</Chip>)}
+    </span>
   );
 }
 

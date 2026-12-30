@@ -51,6 +51,8 @@ const PLAIN: Record<string, (d: Details) => string> = {
   "clarification.reopened": (d) => `Buyer's question open again: ${d.question}`,
   "cost.changed": () => "Costs or limits changed",
   "cost.settings": () => "Company charges changed",
+  "price_sheet.connected": (d) => `${d.kind === "floor" ? "Floor" : "Ceiling"} price sheet connected: ${d.prices} prices`,
+  "price_sheet.changed": (d) => `${d.kind === "floor" ? "Floor" : "Ceiling"} price sheet changed: ${d.prices} prices`,
   "catalogue.added": (d) => `Product added: ${d.name}`,
   "catalogue.changed": (d) => `Product changed: ${d.name}`,
   "catalogue.removed": (d) => `Product removed: ${d.name}`,

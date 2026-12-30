@@ -19,6 +19,7 @@ dependencies = [
     "openpyxl==3.1.5",
     "defusedxml==0.7.1",
     "boto3==1.45.8",
+    "httpx2==2.18.2",
     "tzdata",
     "anthropic==2.25.0",
     "apify-client==3.6.1",

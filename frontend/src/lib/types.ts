@@ -440,6 +440,17 @@ export type PastPrice = {
 export type PastPage = { items: PastPrice[]; total: number };
 export type PriceHistory = { items: (PastPrice & { gap_percent: string | null })[]; samples: number; needed: number; low: string | null; middle: string | null; high: string | null };
 
+/** One of the two Google Sheets with prices. Managers only. */
+export type PriceSheet = { kind: "floor" | "ceiling"; link: string | null; prices: number; groups: { name: string; prices: number }[]; unread: number; read_at: string | null; checked_at: string | null; error: string | null };
+export type FloorChoice = { id: number; name: string; facts: string; rate: string | null; slab: string | null; differs: string[]; extra_percent: string | null; extra_when: string | null; checked_on: string | null };
+export type MarketResult = { id: number; bid_number: string; category: string | null; summary: string | null; organisation: string | null; quantity: string; rate: string; ended_on: string | null };
+export type LinePriceHelp = {
+  line_id: number;
+  floor: { choices: FloorChoice[]; picked: number | null; unsure: string[] } | null;
+  ceiling: { rows: MarketResult[]; samples: number; same: string[]; low: string | null; middle: string | null; high: string | null; wide: boolean } | null;
+};
+export type PriceHelp = { floor: boolean; ceiling: boolean; guarantee: boolean | null; lines: LinePriceHelp[] };
+
 export type SubmissionRecord = {
   submitted_at: string;
   reference: string;

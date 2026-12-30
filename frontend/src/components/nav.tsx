@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Ban, BarChart3, BellRing, Boxes, BriefcaseBusiness, Building2, FileQuestion, Files, FileUp, History, House, IndianRupee, ListFilter, type LucideIcon, Search, Send, Settings, Smartphone, Sparkles, Tags, TrendingUp } from "lucide-react";
+import { ArrowLeft, Ban, BarChart3, BellRing, Boxes, BriefcaseBusiness, Building2, Database, FileQuestion, Files, FileUp, History, House, IndianRupee, ListFilter, type LucideIcon, Search, Send, Settings, Smartphone, Sparkles, Tags, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
@@ -48,6 +48,7 @@ export const GROUPS: Group[] = [
   {
     href: "/settings", label: "Settings", icon: Settings, pages: [
       { href: "/settings", label: "Settings", icon: Settings },
+      { href: "/price-database", label: "Price database", icon: Database, needs: "view_costs" },
       { href: "/keywords", label: "Keywords", icon: Tags },
       { href: "/scoring", label: "Company profile and scoring", icon: Building2 },
       { href: "/alerts", label: "My alerts", icon: BellRing },

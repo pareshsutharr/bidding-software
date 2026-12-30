@@ -184,7 +184,8 @@ def test_no_address_reaches_another_company(theirs, db, make_user, login):
     count, wrong, unreal = 0, [], []
     for method, path, spec in ROUTES:
         names = re.findall(r"\{(\w+)\}", path)
-        if not names:
+        # "kind" is one of the two price sheets of one's own company, not the number of something of theirs.
+        if not names or names == ["kind"]:
             continue
         values = ids | ({"item_id": ids["item_upload"]} if path.startswith("/api/uploads") else {})
         url = re.sub(r"\{(\w+)\}", lambda m, v=values: str(v[m[1]]), path)

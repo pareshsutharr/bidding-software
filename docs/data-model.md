@@ -34,6 +34,8 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `bid_bidders` | Bidders in the published result, with price and rank as GeM shows them. Ours has `is_us` |
 | `clarifications` | Questions from the buyer, their deadline, and when they were answered |
 | `catalogue_costs`, `cost_settings`, `bid_costs`, `bid_line_costs` | Purchase prices, company charges, and each bid's costs, lowest and highest rate. **Managers only** |
+| `price_sheets` | The two connected Google Sheets, `floor` and `ceiling`: the id in the link, the last try, the last good read, and why a try failed. **Managers only** |
+| `floor_prices`, `market_prices` | What stands in those sheets now: our lowest price by product and quantity, and the L1 rate of finished bids. All rows are replaced together after a good read. No names of sellers or consignees. **Managers only** |
 | `audit_events` | Every status change, edit, assignment and user change. Append-only |
 | `notifications` | Alerts, one row per person. `dedupe_key` stops the same alert from being given twice |
 | `alert_deliveries` | Each alert to send outside the app: channel, waiting, sent or failed, and why |

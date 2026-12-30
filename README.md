@@ -175,11 +175,23 @@ Put `ANTHROPIC_API_KEY` in `.env` and restart. Settings, AI reader shows the mod
 1. **Products & prices, Products**: optional, but it saves typing. Import your products from CSV or Excel ("Empty sheet" gives the headings), or add them one by one. A column with any other heading is read as a specification. One that looks like a price is refused, because everyone can see specifications. Rows are matched by code. Only a manager's file can set purchase prices.
 2. **The items of a bid**, on its Price step: they come by themselves, from the bid PDF or else from what Fetch bids brought. Fetch bids has no specifications, so the page links to the PDF on GeM. When you add the PDF later, its list takes the place of the fetched one, unless somebody already worked on it. If you supply them exactly as the buyer asks, one press confirms them all. If you offer something different, choose your product and check the comparison line by line. When the app is not sure it says "Not known", never "Meets". A difference needs a note and stays visible.
 3. **Our price**: for one unit of each item, with GST. Past L1 rates give a range only when there are at least 5 for similar items, in 1/4 to 4 times the quantity, from the last 3 years.
-4. **Our costs** (managers only): costs of one unit without GST, the lowest and highest rate, and the margin. They are optional. An empty cost is never counted as zero: the page lists what is missing.
-5. **Approval**: managers only. A rate outside the limits needs a reason, which only managers can see. Approval moves the bid to Ready to submit. If a product or item changes, the price must be entered again.
-6. **Reverse auction sheet**: each step down to the lowest rate, with its margin. It is for reading only. The app never bids.
+4. **Price database** (managers only): see below. It helps to fill the lowest and highest rate.
+5. **Our costs** (managers only): costs of one unit without GST, the lowest and highest rate, and the margin. They are optional. An empty cost is never counted as zero: the page lists what is missing.
+6. **Approval**: managers only. A rate outside the limits needs a reason, which only managers can see. Approval moves the bid to Ready to submit. If a product or item changes, the price must be entered again.
+7. **Reverse auction sheet**: each step down to the lowest rate, with its margin. It is for reading only. The app never bids.
 
 For the margin, a manager must first fill in Products & prices, Company charges. There are no preset values. Check GeM's current charges yourself.
+
+### Price database
+
+Two Google Sheets of the company help with the price: database 1 holds the lowest price we want (floor), database 2 what finished GeM bids were won at (ceiling). A manager connects them in Settings, Price database, by pasting the link.
+
+- **Sharing**: in Google Sheets press Share and choose "Anyone with the link" as Viewer. The app has no Google login. Anyone who has the link can read the prices, so pass it on with care.
+- **Reading**: the worker reads both sheets every hour, and "Read again now" reads at once. The app never writes to them. "Connected" is shown only when the prices were really read. When a read fails, the page says why, and the prices from the last good read stay.
+- **Floor sheet**: any tab with the headings "Product Name", "Specification" and "Floor Price" in one row, and below them the names of the specifications and the quantities, such as `0-300` or `1000+`. A size without a unit is in inches. Prices include GST.
+- **Ceiling sheet**: any tab with the headings "Bid Number", "Quantity" and "Per Unit L1 Rate (INR)". Rows without a rate are not finished and are passed over. The same result counts once. A row where rate × quantity is not the total is left out and counted. Names of sellers and consignees are not taken over.
+- **On the Price step** each item shows the floor prices that fit, by kind, size, weight, GSM, colour and quantity. When several fit, a person chooses. The ceiling price is the middle (median) L1 rate of finished bids of the same category from the last 3 years, and also of the same size, brand rule and quantity (1/4 to 4 times) as long as at least 5 are left. The list shows them. Nothing that fits: "not found". No price is filled in without a press, and every one can be changed.
+- The "Small Buffer" of the floor sheet is shown as a reminder and not added. The "knowledge Buffer" is not used.
 
 How the margin is worked out, for the whole bid: rates without GST, less cost of items, overhead (% of items), finance (EMD and ePBG, for the days they are held, at the yearly rate) and the GeM charge (% of the total with GST, after the free limit and up to the maximum).
 
@@ -277,6 +289,7 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 | `backend/app/doctypes.py`, `documents.py` | Kinds of document, matching them to requirements, making packages |
 | `backend/app/catalogue.py` | Comparing our product with what the buyer asks, and suggesting products |
 | `backend/app/pricing.py` | Margin, auction steps and past price range |
+| `backend/app/google_sheets.py`, `price_sheets.py`, `price_help.py` | Getting the two price sheets, reading them, and finding the prices for an item |
 | `backend/app/results.py` | Ranks, gap to L1, reasons, and what a result adds to past prices |
 | `backend/app/alerts.py`, `channels.py` | Who is told what and when, and the ways to send it outside the app |
 | `backend/app/security.py`, `phone_code.py` | Login, limits on wrong attempts, and the phone code |
@@ -310,7 +323,7 @@ cd frontend && npm run e2e                                     # browser tests, 
 cd backend && python scripts/benchmark.py http://127.0.0.1:3000   # bid list speed
 ```
 
-No test ever opens GeM or Apify, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder.
+No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder.
 
 The alerts browser test is skipped unless mail goes to the fake server, which keeps it in a file and sends nothing on. Run `python -m tests.fake_smtp 1025 mail.txt` in `backend`, start the api and the worker with `SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURITY=none EMAIL_FROM=alerts@gem-e2e.in`, and set `E2E_MAIL_FILE` to the full path of that file.
 

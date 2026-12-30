@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app import alerts, apify, backups, bid_files, downloads, file_texts, flow, jobs, scoring
+from app import alerts, apify, backups, bid_files, downloads, file_texts, flow, jobs, price_sheets, scoring
 from app.bids import mark_missed_bids
 from app.db import SessionLocal, utcnow
 from app.ingestion import process_upload, sync_source
@@ -87,6 +87,7 @@ def tick() -> None:
         downloads.collect,
         bid_files.remove_read,
         apify.settle_costs,
+        price_sheets.refresh_due,
         tidy,
     ):
         try:

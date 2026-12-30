@@ -766,6 +766,56 @@ class PastPrice(Base):
     created_at: Mapped[datetime] = created()
 
 
+class PriceSheet(Base):
+    """A Google Sheet with the company's own prices, read again and again. Commercial: managers only."""
+
+    __tablename__ = "price_sheets"
+    __table_args__ = (UniqueConstraint("company_id", "kind"),)
+    id: Mapped[int] = pk()
+    company_id: Mapped[int] = company_fk()
+    kind: Mapped[str] = mapped_column(String(10))  # floor | ceiling
+    sheet_id: Mapped[str] = mapped_column(String(120))  # as in the link
+    connected_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    connected_at: Mapped[datetime]
+    checked_at: Mapped[datetime]  # the last try
+    read_at: Mapped[datetime]  # the last good one. The prices are from then
+    error: Mapped[str | None] = mapped_column(Text)  # why the last try failed
+    digest: Mapped[str] = mapped_column(String(64))  # of the prices, to see whether they changed
+    # What was in it: {groups: [{name, prices}], unread: rows that look like a price but could not be read}
+    summary: Mapped[dict[str, Any]]
+
+
+class FloorPrice(Base):
+    """The lowest price the company wants for a product, GST included, by quantity. Managers only."""
+
+    __tablename__ = "floor_prices"
+    id: Mapped[int] = pk()
+    company_id: Mapped[int] = company_fk()
+    product: Mapped[str] = mapped_column(String(200))
+    specs: Mapped[list[Any]] = mapped_column(JSONB)  # [{name, value}], as in the sheet
+    slabs: Mapped[list[Any]] = mapped_column(JSONB)  # [{low, high, rate}]. high null = no end
+    extra: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))  # {percent, when}
+    checked_on: Mapped[date | None]
+
+
+class MarketPrice(Base):
+    """A finished GeM bid of anyone, with the lowest (L1) price for one unit. Managers only."""
+
+    __tablename__ = "market_prices"
+    id: Mapped[int] = pk()
+    company_id: Mapped[int] = company_fk()
+    tab: Mapped[str] = mapped_column(String(100))
+    bid_number: Mapped[str] = mapped_column(String(60))
+    category: Mapped[str | None] = mapped_column(String(500))
+    branded: Mapped[bool | None]
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 3))
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    ended_on: Mapped[date | None]
+    organisation: Mapped[str | None] = mapped_column(String(300))
+    summary: Mapped[str | None] = mapped_column(Text)
+    specs: Mapped[list[Any]] = mapped_column(JSONB)  # [{name, value}]
+
+
 class Submission(Base):
     """What a person submitted on GeM. Never holds a GeM password or OTP."""
 

@@ -131,7 +131,7 @@ def convert_row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _limited(rows: Iterable[Iterable[Any]]) -> Iterator[list[Any]]:
+def limited(rows: Iterable[Iterable[Any]]) -> Iterator[list[Any]]:
     for number, row in enumerate(rows, 1):
         cells = list(row)
         if number > MAX_SCAN:
@@ -148,22 +148,28 @@ def csv_rows(data: bytes) -> Iterator[list[Any]]:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise UnreadableFile("The CSV file is not in UTF-8. Save it as 'CSV UTF-8' and try again.") from None
-    yield from _limited(csv.reader(io.StringIO(text, newline="")))
+    yield from limited(csv.reader(io.StringIO(text, newline="")))
 
 
-def xlsx_rows(data: bytes) -> Iterator[list[Any]]:
+def open_xlsx(data: bytes) -> openpyxl.Workbook:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if sum(i.file_size for i in archive.infolist()) > MAX_XLSX_UNPACKED:
                 raise UnreadableFile("The spreadsheet is too large when unpacked.")
-        book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        return openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except UnreadableFile:
         raise
     except Exception as exc:
         raise UnreadableFile("The spreadsheet could not be opened. It may be damaged.") from exc
+
+
+def sheet_rows(sheet: Any) -> Iterator[list[Any]]:
     # With a highest row, the library stops at a far-away row instead of filling the gap before it.
-    sheet = book.worksheets[0]
-    yield from _limited(sheet.iter_rows(values_only=True, max_col=MAX_COLUMNS + 1, max_row=MAX_SCAN + 1))
+    yield from limited(sheet.iter_rows(values_only=True, max_col=MAX_COLUMNS + 1, max_row=MAX_SCAN + 1))
+
+
+def xlsx_rows(data: bytes) -> Iterator[list[Any]]:
+    yield from sheet_rows(open_xlsx(data).worksheets[0])
 
 
 class ManualListSource:

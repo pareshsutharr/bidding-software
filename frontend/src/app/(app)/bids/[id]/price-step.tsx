@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 import { formatDate, formatDateTime, formatMoney, formatNumber, isMore, isSame, totalOf } from "@/lib/format";
 import type { BidCosts, BidDetail, BidRates, Flow, PriceHistory, RateVersion } from "@/lib/types";
 import { Auction, CostFields, costsBody, LIMITS, MarginTable, plainNumber, useCosts } from "./costs";
+import { HelpState, LineHelp, usePriceHelp } from "./price-help";
 import { Products } from "./products";
 
 /** What we offer for each item, and for how much. */
@@ -106,6 +107,7 @@ function PriceForm({ bid, rates: d, costs, papersReady, go, inside }: { bid: Bid
   const [limits, setLimits] = useState<Limits>(() => Object.fromEntries((costs?.lines ?? []).map((l) => [l.line_id, { floor_rate: plainNumber(l.floor_rate), ceiling_rate: plainNumber(l.ceiling_rate) }])));
 
   const boss = costs !== undefined;
+  const help = usePriceHelp(bid.id, boss);
   const pending = bid.status === "RATE_PENDING";
   const total = totalOf(d.lines.map((l) => ({ quantity: l.quantity, rate: clean(values[l.id]) })));
   const some = d.lines.some((l) => clean(values[l.id]));
@@ -146,8 +148,10 @@ function PriceForm({ bid, rates: d, costs, papersReady, go, inside }: { bid: Bid
   const body = (
     <form ref={form} onSubmit={(e) => { e.preventDefault(); save.mutate({ data: new FormData(e.currentTarget) }); }}>
       {boss && latest && pending && <p className="border-b bg-muted/40 px-5 py-3">Proposed by <b>{latest.created_by}</b>, {formatDateTime(latest.created_at)}{latest.note && <span className="block">Note: {latest.note}</span>}</p>}
+      {boss && <HelpState help={help.data} error={help.error} />}
       <ol className="divide-y">
         {d.lines.map((l, n) => {
+          const found = (help.data?.floor || help.data?.ceiling) && help.data.lines.find((x) => x.line_id === l.id);
           const amount = totalOf([{ quantity: l.quantity, rate: clean(values[l.id]) }]);
           return (
             <li key={l.id} className="grid gap-x-6 gap-y-3 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_auto]">
@@ -155,6 +159,7 @@ function PriceForm({ bid, rates: d, costs, papersReady, go, inside }: { bid: Bid
                 <p className="font-medium break-words">{n + 1}. {l.title}</p>
                 <p className="text-xs text-muted-foreground">Quantity <Known value={formatNumber(l.quantity)} /> {l.unit}{l.product && l.product !== l.title && ` · ${l.product}`}</p>
                 <PastPrices line={l.id} />
+                {found && help.data && <LineHelp help={found} all={help.data} quantity={l.quantity} limits={limits[l.id] ?? {}} fill={(some) => setLimits((now) => ({ ...now, [l.id]: { ...now[l.id], ...some } }))} />}
               </div>
               <div className="flex flex-wrap items-start gap-3">
                 <div className="w-32 space-y-1 max-sm:flex-1">

@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     apify_token: SecretStr = SecretStr("")
     apify_url: str = "https://api.apify.com"  # browser tests use a stand-in
 
+    # The two price sheets of the company. Only this address is ever asked for them.
+    google_sheets_url: str = "https://docs.google.com"  # browser tests use a stand-in
+
     # Reading bid PDFs. "mock" gives invented answers and is for tests only.
     llm_provider: str = "anthropic"  # anthropic | mock
     llm_model: str = "claude-opus-5-6"
