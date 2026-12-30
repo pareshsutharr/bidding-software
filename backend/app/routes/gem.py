@@ -1,16 +1,16 @@
-"""Getting bids from GeM: the button "Fetch bids" with its settings, and this computer's Downloads folder.
-Nothing here waits for Apify. The worker does the work."""
+"""Getting bids from GeM: the button "Fetch bids" with its settings, the PDFs of the bids, and this computer's
+Downloads folder. Nothing here waits for Apify. The worker does the work."""
 
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import apify, downloads
+from app import apify, bid_pdfs, downloads
 from app.config import get_settings
 from app.db import get_db
 from app.models import SyncRun, User
@@ -201,3 +201,45 @@ def switch_downloads(body: DownloadsIn, user: Worker, db: Db) -> DownloadsOut:
     downloads.switch(db, user, body.enabled)
     db.commit()
     return _downloads(db, user.company_id)
+
+
+class PdfOut(BaseModel):
+    bid_id: int
+    bid_number: str
+    url: str  # on GeM. The person's own browser opens it; the app never does
+
+
+class PdfsOut(BaseModel):
+    read: int  # open bids whose PDF was read
+    waiting: list[PdfOut]  # open bids without their PDF, the most useful first
+    folder: bool  # whether PDFs come in from the Downloads folder
+
+
+class ArrivedOut(BaseModel):
+    taken: int  # every PDF that came in from the folder, also before it is read
+    bids: list[int]  # those of the asked ones that have their PDF now
+    problem: str | None
+
+
+@router.get("/gem/pdfs")
+def bid_pdfs_status(user: Worker, db: Db) -> PdfsOut:
+    source = downloads.find_source(db, user.company_id)
+    return PdfsOut(
+        read=bid_pdfs.count_read(db, user.company_id),
+        waiting=[PdfOut(**row) for row in bid_pdfs.waiting(db, user.company_id)],
+        folder=source is not None and source.enabled,
+    )
+
+
+@router.get("/gem/pdfs/arrived")
+def bid_pdfs_arrived(
+    user: Worker, db: Db, bid: Annotated[list[int] | None, Query(max_length=50)] = None
+) -> ArrivedOut:
+    """Asked every few seconds while the PDFs come in, so it looks at no more than it must."""
+    source = downloads.find_source(db, user.company_id)
+    config = source.config if source else {}
+    return ArrivedOut(
+        taken=config.get("taken", 0),
+        bids=bid_pdfs.arrived(db, user.company_id, bid or []),
+        problem=config.get("problem"),
+    )

@@ -22,7 +22,7 @@ def connection_options(settings: Settings) -> dict:
 
 # Without hide_parameters, a database error would write costs or password hashes to the log.
 _most = get_settings().db_connections
-_kept = min(_most, 10)
+_kept = min(_most, 4)  # the others are closed after use: Supabase allows 15 for everything together
 engine = create_engine(
     get_settings().database_url,
     pool_pre_ping=True,

@@ -9,7 +9,7 @@ x-backend: &backend
     PGSSLMODE: verify-full
     PGSSLROOTCERT: /etc/supabase-ca.crt
     # Supabase's smallest size allows 15 connections in all, shared by everything here.
-    DB_CONNECTIONS: 8
+    DB_CONNECTIONS: 7
   volumes:
     - ./backend/app/supabase-ca.crt:/etc/supabase-ca.crt:ro
 

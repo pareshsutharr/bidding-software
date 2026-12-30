@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BriefcaseBusiness, ChevronRight, CircleCheck, Send, Sparkles, Trophy } from "lucide-react";
 import Link from "next/link";
 import { AddBids } from "@/components/add-bids";
+import { BidPdfs } from "@/components/bid-pdfs";
 import { Deadline, Empty, ErrorState, Loading, MockBadge, More, PageHeader, Section } from "@/components/common";
 import { NewBid, WorkRow } from "@/components/flow";
 import { useCan, useMe } from "@/components/me";
@@ -24,6 +25,7 @@ export default function HomePage() {
   return (
     <>
       <PageHeader title={`Hello, ${me.data?.name.split(" ")[0]}`} description="Here is what needs you now."><AddBids /></PageHeader>
+      <BidPdfs />
       <div className="space-y-6">
         <ul aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="New bids for us" value={h.new} icon={Sparkles} tone="indigo" note={h.added_today ? `${formatNumber(h.added_today)} came in today` : "None came in today"} href="/inbox" />

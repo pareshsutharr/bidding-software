@@ -21,8 +21,9 @@ SECONDS = 4  # one run, with a new bid every second
 
 def bid(word: str, index: int) -> dict[str, Any]:
     ends = datetime.now(UTC).replace(microsecond=0) + timedelta(days=9 + index)
+    number = next(NUMBERS)
     return {
-        "bidNumber": f"GEM/2026/B/{next(NUMBERS)}",
+        "bidNumber": f"GEM/2026/B/{number}",
         "bidKind": "bid",
         "items": f"{word} model {index + 1}",
         "quantity": 10 * (index + 1),
@@ -31,7 +32,7 @@ def bid(word: str, index: int) -> dict[str, Any]:
         "startAt": "2026-12-20T17:00:00+05:30",
         "endAt": ends.isoformat(),
         "status": "open",
-        "url": "https://bidplus.gem.gov.in/showbidDocument/1",
+        "url": f"https://bidplus.gem.gov.in/showbidDocument/{number}",
         "detailsParsed": True,
         "emdRequired": True,
         "emdAmount": 18960,

@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, PartyPopper } from "lucide-react";
 import { useState } from "react";
 import { AddBids } from "@/components/add-bids";
+import { BidPdfs } from "@/components/bid-pdfs";
 import { Empty, ErrorState, Loading, PageHeader } from "@/components/common";
 import { useFetching } from "@/components/gem-bids";
 import { NewBid } from "@/components/flow";
@@ -29,6 +30,7 @@ export default function NewBidsPage() {
   return (
     <>
       <PageHeader title="New bids" description="Say yes or no to each one. Bids for our own products come first, then the best score."><AddBids /></PageHeader>
+      <BidPdfs />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <Tabs value={show} onValueChange={(v) => { setShow(String(v)); setPage(1); }}>
           <TabsList aria-label="Show">

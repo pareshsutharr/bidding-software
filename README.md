@@ -98,7 +98,21 @@ An admin sets the most that may be spent in a day and in a month under Settings,
 - A bid is saved once, by its number. For a bid that is already here, only blank fields are filled in, and a new closing time is taken over. The bid PDF is trusted more than Apify: if they differ, the Check step shows both.
 - Reverse auctions, and the words that a keyword leaves out, are left out. When you remove a word from "Leave out", the next fetch gets all bids of that keyword again, which costs a little more.
 - A bid is never marked as cancelled because a fetch did not find it.
-- The PDF itself does not come with it. The Check step has a link to it on GeM.
+- The PDF itself does not come with it. Only the PDF has the specifications of each item, the delivery places and the buyer's own terms. See the next part.
+
+### Read all PDFs
+
+While open bids are without their PDF, Home and Find bids show how many, with the button **Read all PDFs**. Press it on the computer that runs the app, with the Downloads folder connected (see below).
+
+1. A small window opens. In it, your browser downloads the PDFs from GeM, one after the other. Bids you work on come first, then the best ones. If Chrome asks to download several files, press **Allow**.
+2. Each PDF goes into your Downloads folder. The app takes it from there within seconds and reads it, scanned pages by OCR.
+3. Keep the small window and the tab of the app open, and go on working. While that tab is in sight, the computer does not go to sleep by itself. 100 PDFs take about 15 minutes. Press **Stop** at any time; the button goes on later with what is left.
+
+- Only your own browser asks GeM, and only after you press the button. It waits until the last PDF is in the app before it asks for the next one, and does not log in to GeM.
+- If GeM shows a page instead of a PDF, such as a check for robots, it stops at once and leaves the page open for you. The app never tries to get around it.
+- It also stops when no PDF comes in, for example because the downloads were blocked or this is another computer. One that did not come is tried once more.
+- Closed bids, bids you said no to, and bids typed in by hand are left out.
+- The PDFs stay in your Downloads folder. When the button is gone, you can delete them there.
 
 ### By hand, without Apify
 
@@ -284,6 +298,7 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 | `backend/app/apify.py`, `routes/gem.py` | The button "Fetch bids": one run for each keyword, the spending limits, never paying twice |
 | `backend/app/sources/apify_gem.py` | The calls to Apify, and what each field of its answer means |
 | `backend/app/downloads.py`, `compose.downloads.yaml` | Taking in GeM PDFs from this computer's Downloads folder |
+| `backend/app/bid_pdfs.py`, `frontend/src/lib/pdf-run.ts` | The button "Read all PDFs": which bids need their PDF, and the browser downloading one after the other |
 | `backend/app/gem_pdf.py` | Reading a whole GeM bid PDF without AI, from the rows and cells GeM draws |
 | `backend/app/reading.py`, `llm.py` | Reading a bid PDF with Claude, and checking every value against the PDF |
 | `backend/app/doctypes.py`, `documents.py` | Kinds of document, matching them to requirements, making packages |
@@ -323,7 +338,7 @@ cd frontend && npm run e2e                                     # browser tests, 
 cd backend && python scripts/benchmark.py http://127.0.0.1:3000   # bid list speed
 ```
 
-No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder.
+No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder. The test of "Read all PDFs" needs both, and answers in place of GeM.
 
 The alerts browser test is skipped unless mail goes to the fake server, which keeps it in a file and sends nothing on. Run `python -m tests.fake_smtp 1025 mail.txt` in `backend`, start the api and the worker with `SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURITY=none EMAIL_FROM=alerts@gem-e2e.in`, and set `E2E_MAIL_FILE` to the full path of that file.
 
