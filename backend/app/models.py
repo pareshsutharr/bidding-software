@@ -157,6 +157,25 @@ class StoredFile(Base):
     __table_args__ = (UniqueConstraint("company_id", "sha256"),)
 
 
+class FileText(Base):
+    """What the worker found by itself in a stored file: the words of scanned pages, and until when a paper of
+    ours is valid. All of it is a suggestion for a person. One row per file; no row means not read yet."""
+
+    __tablename__ = "file_texts"
+    file_id: Mapped[int] = mapped_column(ForeignKey("stored_files.id"), primary_key=True, autoincrement=False)
+    company_id: Mapped[int] = company_fk()
+    status: Mapped[str] = mapped_column(String(20))  # reading | done | failed
+    attempts: Mapped[int] = mapped_column(server_default="0", default=0)
+    started_at: Mapped[datetime]
+    read_at: Mapped[datetime | None]
+    error: Mapped[str | None] = mapped_column(Text)
+    pages: Mapped[int | None]
+    # Only for a buyer's file: [{page, text, clear}], one for each page that is a picture.
+    scans: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # Only for a paper of ours: {found: [{on, page, quote, ocr}], unclear: [page]}. Its text is not kept.
+    dates: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+
 class DataSource(Base):
     __tablename__ = "data_sources"
     id: Mapped[int] = pk()
@@ -649,7 +668,7 @@ class BidLine(Base):
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(18, 3))
     unit: Mapped[str | None] = mapped_column(String(60))
     specs: Mapped[list[Any]] = mapped_column(JSONB, default=list)  # what the buyer asks: [{name, value}]
-    source: Mapped[str] = mapped_column(String(20))  # pdf | manual
+    source: Mapped[str] = mapped_column(String(20))  # pdf | apify | manual
     created_at: Mapped[datetime] = created()
 
     item_id: Mapped[int | None] = mapped_column(ForeignKey("catalogue_items.id"), index=True)

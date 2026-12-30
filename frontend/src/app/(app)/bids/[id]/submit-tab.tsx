@@ -1,13 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, ExternalLink, TriangleAlert } from "lucide-react";
+import { CircleCheck, Download, ExternalLink, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Deadline, ErrorState, FactGrid, Known, Loading, Section } from "@/components/common";
+import { ErrorState, FactGrid, Known, Loading, Section } from "@/components/common";
 import { Field, moneyInput, read, readText } from "@/components/field";
 import { FileButton, useOpenFile } from "@/components/files";
-import { useCan } from "@/components/shell";
+import { useCan } from "@/components/me";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,43 +22,46 @@ export function SubmitTab({ bid, openTab }: { bid: BidDetail; openTab: (tab: str
   if (screen.isPending) return <Loading />;
   if (screen.isError) return <ErrorState error={screen.error} retry={screen.refetch} />;
   const s = screen.data;
+  if (s.record || s.elsewhere) {
+    return (
+      <div className="space-y-5">
+        {s.record ? <Recorded bid={bid} record={s.record} /> : <Elsewhere mark={s.elsewhere!} />}
+        <Papers s={s} />
+        <Products s={s} />
+      </div>
+    );
+  }
+  const open = s.checks.filter((c) => !c.ok);
   return (
     <div className="space-y-5">
-      {s.record ? <Recorded bid={bid} record={s.record} /> : s.elsewhere ? <Elsewhere mark={s.elsewhere} /> : (
-        <Section title="Checklist" description={`${s.checks.filter((c) => c.ok).length} of ${s.checks.length} done`}>
+      {open.length === 0 ? <p className="flex items-center gap-2 rounded-xl border border-green-200 bg-green-50 p-3.5 font-medium text-green-800"><CircleCheck aria-hidden className="size-5 shrink-0" />Papers, products and price are ready.</p> : (
+        <Section title={s.blocked ? "Not ready yet" : "Look at this first"} label="Checklist" description={`${s.checks.length - open.length} of ${s.checks.length} done`}>
           <ul className="divide-y">
-            {s.checks.map((c) => (
-              <li key={c.label} className="flex flex-wrap items-center gap-2 px-5 py-3.5">
-                {c.ok ? <Check aria-label="Done" className="size-4 shrink-0 text-green-700" /> : <TriangleAlert aria-label="Not done" className="size-4 shrink-0 text-amber-700" />}
-                <span className={cn("flex-1", !c.ok && "font-medium text-amber-900")}>{c.label}</span>
-                {!c.ok && c.tab && <Button size="sm" variant="outline" onClick={() => openTab(c.tab!)}>Open</Button>}
+            {open.map((c) => (
+              <li key={c.label} className="flex flex-wrap items-center gap-2.5 px-5 py-3.5">
+                <TriangleAlert aria-label="Not done" className="size-4 shrink-0 text-amber-700" />
+                <span className="flex-1 font-medium text-amber-900">{c.label}</span>
+                {c.tab && <Button size="sm" variant="outline" onClick={() => openTab(c.tab!)}>Open</Button>}
               </li>
             ))}
           </ul>
         </Section>
       )}
-      <Papers s={s} />
-      <Products s={s} />
-      {!s.record && !s.elsewhere && (
-        <section aria-label="Submit on GeM" className="panel space-y-3 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <h2 className="font-semibold">Submit on GeM yourself</h2>
-            <Deadline at={bid.closes_at} />
-          </div>
-          <ol className="list-decimal space-y-1 pl-5">
-            <li>Open GeM, log in and find bid {bid.bid_number}.</li>
-            <li>Choose the products above and upload the PDFs of the package.</li>
-            <li>Enter the approved rates{s.total && <>, in all <b>{formatMoney(s.total)}</b></>}. EMD in this bid: <Known value={formatMoney(bid.emd_amount)} />.</li>
-            <li>Submit, enter the OTP on GeM, and save the acknowledgement.</li>
-            <li>Come back here and record it.</li>
-          </ol>
-          <a href="https://gem.gov.in" target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "outline" }))}>Open GeM <ExternalLink className="size-4" /></a>
-          <p className="text-xs text-muted-foreground">This app never submits for you and never needs your GeM password or OTP. Do not type them here.</p>
-        </section>
+      {s.blocked ? <p className="text-muted-foreground">{s.blocked}</p> : (
+        <>
+          <Papers s={s} step={1} />
+          <Products s={s} step={2} />
+          <section aria-label="Submit on GeM" className="panel flex flex-wrap items-center gap-x-6 gap-y-4 p-5">
+            <div className="min-w-0 flex-1 basis-80 space-y-1">
+              <h2 className="font-semibold">3. Submit it on GeM yourself</h2>
+              <p>Find bid <b className="tabular-nums">{bid.bid_number}</b>, upload the PDFs, enter the rates{s.total && <> (in all <b>{formatMoney(s.total)}</b>)</>} and submit it. EMD in this bid: <Known value={formatMoney(bid.emd_amount)} />.</p>
+              <p className="text-xs text-muted-foreground">This app never submits for you and never needs your GeM password or OTP. Do not type them here.</p>
+            </div>
+            <a href="https://gem.gov.in" target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "outline", size: "lg" }))}>Open GeM <ExternalLink aria-hidden className="size-4" /></a>
+          </section>
+          {can && <Section title="4. Record it here" label="Record the submission" description="Copy these from the acknowledgement that GeM gives you."><RecordForm id={bid.id} approved={s.total!} /></Section>}
+        </>
       )}
-      {!s.record && !s.elsewhere && (s.blocked ? <p className="text-muted-foreground">{s.blocked}</p> : can && (
-        <Section title="Record the submission"><RecordForm id={bid.id} approved={s.total!} /></Section>
-      ))}
     </div>
   );
 }
@@ -67,21 +70,21 @@ function Elsewhere({ mark: { app, by, at } }: { mark: NonNullable<SubmitScreen["
   return (
     <section aria-label="Submission" className="panel space-y-1 p-5">
       <h2 className="font-semibold">Submitted before this app was used</h2>
-      <p>{by ?? "Someone"} marked this tender as submitted in {app} on {formatDateTime(at)}. The bid itself may have been submitted on GeM earlier.</p>
-      <p className="text-muted-foreground">{app} did not keep the GeM reference, the price or the acknowledgement, so they are not known here. Look them up on GeM. The result can be recorded on the Results tab.</p>
+      <p>{by ?? "Someone"} marked this bid as submitted in {app} on {formatDateTime(at)}. The bid itself may have been submitted on GeM earlier.</p>
+      <p className="text-muted-foreground">{app} did not keep the GeM reference, the price or the acknowledgement, so they are not known here. Look them up on GeM. The result can be recorded in the Result step.</p>
     </section>
   );
 }
 
-function Papers({ s }: { s: SubmitScreen }) {
+function Papers({ s, step }: { s: SubmitScreen; step?: number }) {
   const open = useOpenFile();
   const p = s.package;
   if (!p) return null;
   return (
     <Section
-      title={s.record ? "PDFs submitted" : "PDFs to upload"}
+      title={step ? `${step}. Get the PDFs to upload` : "PDFs submitted"}
       label="PDFs to upload"
-      description={`Package version ${p.version_no}`}
+      description={`Papers version ${p.version_no}, one PDF for each kind`}
       action={<a href={`/api/packages/${p.id}/zip`} download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><Download aria-hidden />Download all (ZIP)</a>}
     >
       <ul className="divide-y">
@@ -96,16 +99,16 @@ function Papers({ s }: { s: SubmitScreen }) {
   );
 }
 
-function Products({ s }: { s: SubmitScreen }) {
+function Products({ s, step }: { s: SubmitScreen; step?: number }) {
   if (!s.products.length) return null;
   return (
-    <Section title="Products and approved rates" label="Products and rates">
+    <Section title={step ? `${step}. Products and rates to enter` : "Products and rates"} label="Products and rates">
       <ul className="divide-y">
         {s.products.map((p, n) => (
           <li key={n} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 py-3.5">
             <div className="min-w-0 flex-1 basis-60 break-words">
               <p>{n + 1}. {p.title}</p>
-              <p className="text-xs text-muted-foreground">{p.product ? <>Offer: {p.product} ({p.code}) · GeM product ID: <Known value={p.gem_id} /></> : "No product confirmed"}</p>
+              <p className="text-xs text-muted-foreground">{p.product ? <>Offer: {p.product}{p.code && ` (${p.code})`} · GeM product ID: <Known value={p.gem_id} /></> : "No product confirmed"}</p>
               {p.differences.length > 0 && <p className="text-xs text-amber-800">Different from what was asked: {p.differences.join(", ")}</p>}
             </div>
             <span className="tabular-nums">{formatNumber(p.quantity)} {p.unit} × {p.rate ? <b>{formatMoney(p.rate)}</b> : <span className="text-muted-foreground italic">no approved rate</span>}{p.amount && ` = ${formatMoney(p.amount)}`}</span>
@@ -165,8 +168,8 @@ function Recorded({ bid, record: r }: { bid: BidDetail; record: SubmissionRecord
     ["Submitted at", formatDateTime(r.submitted_at)],
     ["Reference", r.reference],
     ["Total on GeM", formatMoney(r.total)],
-    ["Approved total", `${formatMoney(r.approved_total)} (rates version ${r.rate_version})`],
-    ["Package", r.package_version ? `Version ${r.package_version}` : "No package was made"],
+    ["Approved total", `${formatMoney(r.approved_total)} (price version ${r.rate_version})`],
+    ["Papers", r.package_version ? `Version ${r.package_version}` : "Not put together here"],
     ["Recorded by", `${r.recorded_by}, ${formatDateTime(r.recorded_at)}`],
   ];
   return (

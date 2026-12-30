@@ -1,17 +1,19 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AddBids } from "@/components/add-bids";
 import { Deadline, Empty, ErrorState, Known, Loading, MockBadge, PageHeader, selectClass, StatusBadge } from "@/components/common";
+import { REASONS } from "@/components/flow";
 import { Pager } from "@/components/pager";
 import { ReasonDialog } from "@/components/reason-dialog";
 import { ScoreBadge } from "@/components/score";
-import { useCan } from "@/components/shell";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { useCan } from "@/components/me";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { api, errorText } from "@/lib/api";
@@ -25,6 +27,7 @@ const STATUSES = [
   "FILTERED_OUT", "REJECTED", "MISSED", "DISQUALIFIED", "CANCELLED",
 ];
 const FILTERS = ["q", "status", "closing", "state", "ministry", "bid_type", "priority", "owner", "mock"];
+const RARE = ["state", "ministry", "bid_type", "priority", "owner", "mock"];
 const PAGE_SIZE = 50;
 type Bulk = { action: string; reason?: string; priority?: string | null };
 
@@ -38,6 +41,7 @@ export default function BidsPage() {
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [cursor, setCursor] = useState(-1);
   const [excluding, setExcluding] = useState(false);
+  const [more, setMore] = useState(false);
 
   // Filters live in the address, so a view can be bookmarked, shared and reached with Back.
   const query = params.toString();
@@ -135,17 +139,17 @@ export default function BidsPage() {
 
   const total = bids.data?.total ?? 0;
   const filtered = FILTERS.some((f) => params.has(f));
+  const hidden = RARE.filter((f) => params.has(f)).length;
+  const showMore = more || hidden > 0; // a filter that is on is never out of sight
   const allSelected = rows.length > 0 && rows.every((b) => selected.has(b.id));
 
   return (
     <>
-      <PageHeader title="All bids" description="Every tender in the app. Filter, sort and choose several at once.">
-        {can("work_bids") && <Link href="/uploads" className={cn(buttonVariants({ size: "sm" }))}><Upload aria-hidden />Upload bids</Link>}
-      </PageHeader>
+      <PageHeader title="All bids" description="Search every bid in the app. Tick several to decide on them together."><AddBids /></PageHeader>
 
       <div className="panel mb-3 flex flex-wrap items-end gap-2.5 p-4">
         <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-          Search (press /)
+          Search
           <Input
             ref={search}
             type="search"
@@ -161,22 +165,27 @@ export default function BidsPage() {
         </label>
         {filter("status", "Status", STATUSES.map((s) => [s, formatStatus(s)]))}
         {filter("closing", "Deadline", [["24h", "Next 24 hours"], ["72h", "Next 72 hours"], ["7d", "Next 7 days"], ["unknown", "Not known"], ["closed", "Closed"], ["all", "Open and closed"]], "Open")}
-        {filter("state", "State", (facets.data?.state ?? []).map((s) => [s, s]))}
-        {filter("ministry", "Ministry", (facets.data?.ministry ?? []).map((s) => [s, s]))}
-        {filter("bid_type", "Type", [["product", "Product"], ["service", "Service"], ["boq", "BOQ"], ["unknown", "Not known"]])}
-        {filter("priority", "Priority", [["high", "High"], ["medium", "Medium"], ["low", "Low"]])}
-        {filter("owner", "Owner", [["me", "Me"], ["none", "No owner"]])}
-        {(facets.data?.has_mock || params.has("mock")) && filter("mock", "Data", [["false", "Real only"], ["true", "Mock only"]])}
+        <Button variant="outline" aria-expanded={showMore} onClick={() => setMore(!showMore)} disabled={hidden > 0}><SlidersHorizontal aria-hidden />{showMore ? "Fewer filters" : "More filters"}</Button>
         {filtered && <Button variant="ghost" onClick={() => { clearTimeout(typing.current); update(Object.fromEntries(FILTERS.map((f) => [f, ""]))); }}><X aria-hidden />Clear</Button>}
+        {showMore && (
+          <div className="flex basis-full flex-wrap items-end gap-2.5 border-t pt-3">
+            {filter("state", "State", (facets.data?.state ?? []).map((s) => [s, s]))}
+            {filter("ministry", "Ministry", (facets.data?.ministry ?? []).map((s) => [s, s]))}
+            {filter("bid_type", "Type", [["product", "Product"], ["service", "Service"], ["boq", "BOQ"], ["unknown", "Not known"]])}
+            {filter("priority", "Priority", [["high", "High"], ["medium", "Medium"], ["low", "Low"]])}
+            {filter("owner", "Owner", [["me", "Me"], ["none", "No owner"]])}
+            {(facets.data?.has_mock || params.has("mock")) && filter("mock", "Data", [["false", "Real only"], ["true", "Mock only"]])}
+          </div>
+        )}
       </div>
 
       <div className={cn("mb-2 flex min-h-8 flex-wrap items-center gap-2", selected.size > 0 && "sticky top-18 z-10 rounded-xl border border-indigo-200 bg-accent px-3 py-2 shadow-sm")} aria-live="polite">
         {selected.size > 0 ? (
           <>
             <b>{selected.size} selected</b>
-            <Button size="sm" disabled={bulk.isPending} onClick={() => bulk.mutate({ action: "shortlist" })}>Shortlist</Button>
-            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => setExcluding(true)}>Exclude</Button>
-            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ action: "restore" })}>Restore</Button>
+            <Button size="sm" disabled={bulk.isPending} onClick={() => bulk.mutate({ action: "accept" })}>Accept</Button>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => setExcluding(true)}>Not for us</Button>
+            <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ action: "restore" })}>Bring back</Button>
             <Button size="sm" variant="outline" disabled={bulk.isPending} onClick={() => bulk.mutate({ action: "assign_to_me" })}>Assign to me</Button>
             <select aria-label="Set priority" className={selectClass} value="" disabled={bulk.isPending} onChange={(e) => bulk.mutate({ action: "set_priority", priority: e.target.value === "none" ? null : e.target.value })}>
               <option value="" disabled>Set priority…</option>
@@ -189,13 +198,12 @@ export default function BidsPage() {
         ) : (
           <span className="text-muted-foreground">
             {bids.data ? `${formatNumber(total)} bids` : " "}
-            <span className="hidden lg:inline"> · Keys: j and k to move, o to open, x to select</span>
           </span>
         )}
       </div>
 
       {bids.isPending ? <Loading rows={12} /> : bids.isError ? <ErrorState error={bids.error} retry={bids.refetch} /> : rows.length === 0 ? (
-        filtered ? <Empty>No bids match these filters.</Empty> : <Empty href={can("work_bids") ? "/uploads" : undefined} action="Upload bids">There are no open bids yet.</Empty>
+        filtered ? <Empty>No bids match these filters.</Empty> : <Empty>There are no open bids yet. Press “Fetch bids” to get them from GeM.</Empty>
       ) : (
         <div className={cn("panel overflow-x-auto", bids.isPlaceholderData && "opacity-60")}>
           <table className="w-full min-w-[1000px] text-left">
@@ -244,9 +252,10 @@ export default function BidsPage() {
         </div>
       )}
 
+      <p className="mt-3 hidden text-xs text-muted-foreground lg:block">Keys: / to search, j and k to move, o to open, x to tick</p>
       <Pager page={page} total={total} size={PAGE_SIZE} onPage={(n) => update({ page: String(n) })} />
       {excluding && (
-        <ReasonDialog title={`Exclude ${selected.size} ${selected.size === 1 ? "bid" : "bids"}`} description="You can restore excluded bids later." required pending={bulk.isPending} onConfirm={(reason) => bulk.mutate({ action: "exclude", reason })} onClose={() => setExcluding(false)} />
+        <ReasonDialog title={`Not for us: ${selected.size} ${selected.size === 1 ? "bid" : "bids"}`} description="You can bring them back later." quick={REASONS} required pending={bulk.isPending} onConfirm={(reason) => bulk.mutate({ action: "exclude", reason })} onClose={() => setExcluding(false)} />
       )}
     </>
   );

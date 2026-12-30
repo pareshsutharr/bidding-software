@@ -137,7 +137,7 @@ def _why_not(bid: Bid, rate: RateVersion | None) -> str | None:
     if bid.status not in workflow.RULES["record_submission"].moves:
         return "A submission is recorded once the bid is ready to submit."
     if rate is None:
-        return "No rate was approved for this bid, so a submission cannot be recorded."
+        return "No price was approved for this bid, so a submission cannot be recorded."
     return None
 
 
@@ -147,23 +147,23 @@ def _checks(bid: Bid, package: PackageOut | None, rate: RateVersion | None) -> l
     return [
         Check(
             tab="package",
-            label=f"Submission package version {package.version_no} is up to date"
+            label="The papers are put together and up to date"
             if package and fresh
-            else "The submission package is not up to date"
+            else "The papers changed after they were put together"
             if package
-            else "There is no submission package",
+            else "The papers are not put together yet",
             ok=fresh,
         ),
         Check(
             tab="catalogue",
-            label="A product is confirmed for every item"
+            label="A product is chosen for every item"
             if bid.catalogue_ready_at
-            else "The products are not confirmed",
+            else "Our products are not chosen yet",
             ok=bid.catalogue_ready_at is not None,
         ),
         Check(
             tab="rate",
-            label="The rate is approved" if rate else "The rate is not approved",
+            label="The price is approved" if rate else "The price is not approved",
             ok=rate is not None,
         ),
         Check(
@@ -290,7 +290,7 @@ def record_submission(bid_id: int, body: SubmissionIn, user: Worker, db: Db) -> 
     package = packages[0] if packages else None
     not_ready = [c.label for c in _checks(bid, package, rate) if not c.ok and c.tab]
     if body.submitted_at < bid.rate_approved_at.replace(second=0, microsecond=0):
-        not_ready.append("It was submitted before the rate was approved")
+        not_ready.append("It was submitted before the price was approved")
     row = Submission(
         company_id=bid.company_id,
         bid_id=bid.id,

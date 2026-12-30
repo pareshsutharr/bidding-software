@@ -15,19 +15,24 @@ import { cn } from "@/lib/utils";
 const KEY = ["gem-fetch"];
 const count = (n: number, one: string, many = `${one}s`) => `${formatNumber(n)} ${n === 1 ? one : many}`;
 
-/** The one button for new bids. The server does the work, for every active keyword. */
-export function FetchBids() {
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const status = useQuery({
+const useFetch = (open = false) =>
+  useQuery({
     queryKey: KEY,
     queryFn: () => api<FetchStatus>("/gem/fetch"),
     refetchInterval: (q) => (q.state.data?.fetch?.state === "running" ? (open ? 2000 : 10_000) : false),
   });
+/** Whether bids are coming in right now. */
+export const useFetching = () => useFetch().data?.fetch?.state === "running";
+
+/** The one button for new bids. The server does the work, for every active keyword. */
+export function FetchBids() {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const status = useFetch(open);
   const running = status.data?.fetch?.state === "running";
   useEffect(() => {
     if (!running) return;
-    const refresh = () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] }); // new tenders can change every list
+    const refresh = () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] }); // new bids can change every list
     const timer = setInterval(refresh, 15_000);
     return () => {
       clearInterval(timer);
@@ -48,7 +53,7 @@ export function FetchBids() {
 
   return (
     <>
-      <Button size="sm" onClick={() => change(true)}>
+      <Button onClick={() => change(true)}>
         {running ? <Loader2 aria-hidden className="animate-spin" /> : <Download aria-hidden />}{running ? "Fetching bids…" : "Fetch bids"}
       </Button>
       <Dialog open={open} onOpenChange={change}>
@@ -71,7 +76,7 @@ function Ready({ status, starting, error, onStart, onClose }: { status: FetchSta
       <DialogDescription>
         Reads <strong className="font-semibold text-foreground">every page</strong> of the GeM search for each of your <Link href="/keywords" onClick={onClose} className="font-medium text-primary hover:underline">active keywords</Link> ({formatNumber(status.keywords)}), reads the bid document of every new bid and scores it against your company profile.
       </DialogDescription>
-      <p className="text-muted-foreground">New tenders appear in your inbox as they are found. You can close this window. You can stop at any time and start again later: bids already added are skipped.</p>
+      <p className="text-muted-foreground">New bids appear under Find bids as they come in. You can close this window, or stop at any time and start again later.</p>
       <p className="text-xs text-muted-foreground">Uses your Apify credit: about half a cent for each new bid, and {formatDollars(status.left_today)} more at most today.</p>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -92,7 +97,7 @@ function Outcome({ fetch, onClose }: { fetch: Fetch; onClose: () => void }) {
     <div role="status" className={cn("space-y-1 rounded-xl border p-3 wrap-anywhere", good ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900")}>
       <p className="font-medium">{finished ? (good ? "Finished" : "Finished, but not complete") : `Stopped${fetch.keyword ? ` at “${fetch.keyword}”` : ""}`}, {formatDateTime(fetch.at)}</p>
       {fetch.message && <p>{fetch.message}</p>}
-      <p>{cameIn(fetch)}. <Link href="/inbox" onClick={onClose} className="font-medium underline underline-offset-2">Open the Tender Inbox</Link></p>
+      <p>{cameIn(fetch)}. <Link href="/inbox" onClick={onClose} className="font-medium underline underline-offset-2">See the new bids</Link></p>
       <Notes fetch={fetch} />
     </div>
   );
@@ -114,7 +119,7 @@ function Running({ fetch, stopping, onStop, onClose }: { fetch: Fetch; stopping:
         {fetch.message && <p className="text-amber-900">{fetch.message}</p>}
         <Notes fetch={fetch} />
       </div>
-      <DialogDescription>Many bids take a while. You can close this window and go on working. New tenders appear in your inbox as they are found.</DialogDescription>
+      <DialogDescription>Many bids take a while. You can close this window and go on working. New bids appear under Find bids as they come in.</DialogDescription>
       <DialogFooter>
         <Button variant="outline" disabled={stopping} onClick={onStop}>Stop</Button>
         <Button onClick={onClose}>Close window</Button>

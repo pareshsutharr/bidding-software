@@ -187,9 +187,8 @@ def test_views_dashboard_and_sorting(db, company, login, manager, make_bid):
     )
     rejected = client.get("/api/bids?view=rejected").json()["items"]
     assert {b["id"]: b["decision_reason"] for b in rejected} == {low.id: "No fit", auction.id: None}
-    seen = client.get("/api/dashboard").json()
-    assert (seen["total"], seen["waiting"], seen["mine"], seen["rejected"]) == (4, 1, 1, 2)
-    assert seen["added_today"] == 4 and ["Preparing", 1] in seen["stages"]
+    seen = client.get("/api/home").json()
+    assert (seen["new"], seen["in_work"], seen["added_today"]) == (1, 1, 4)
 
 
 def test_add_by_hand_and_activity(login, executive, admin):
@@ -283,5 +282,5 @@ def test_our_own_products_come_first_even_with_fewer_points(db, company, login, 
     assert rows[2]["score_total"] > rows[0]["score_total"] == rows[1]["score_total"]
     pages = [client.get(f"/api/bids?view=inbox&sort=ours_first&page_size=2&page={n}") for n in (1, 2, 3)]
     assert [r["id"] for p in pages for r in p.json()["items"]] == [r["id"] for r in rows]
-    # Dashboard: below 50 points a tender is still not shown there.
-    assert [r["id"] for r in client.get("/api/dashboard").json()["top"]] == [mixed.id]
+    # Home: a bid below 50 points is still not shown there.
+    assert [r["id"] for r in client.get("/api/home").json()["best"]] == [mixed.id]

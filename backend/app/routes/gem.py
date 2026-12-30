@@ -50,6 +50,8 @@ class FetchStatus(BaseModel):
     problem: str | None
     keywords: int  # active ones
     left_today: Decimal  # US dollars that may still be spent
+    daily: bool  # done by itself every morning
+    daily_problem: str
     fetch: FetchOut | None
 
 
@@ -63,6 +65,8 @@ def _status(db: Session, user: User) -> FetchStatus:
         problem=problem,
         keywords=len(apify.active_words(db, user.company_id)),
         left_today=max(Decimal(0), apify.room(db, user.company_id, config)[0]),
+        daily=config.daily,
+        daily_problem=config.daily_problem if config.daily else "",
         fetch=last
         and FetchOut(
             state=last.state,
@@ -94,6 +98,17 @@ def stop_fetch(user: Worker, db: Db) -> FetchStatus:
     apify.stop(db, user)
     db.commit()
     return _status(db, user)
+
+
+class DailyIn(BaseModel):
+    on: bool
+
+
+@router.put("/gem/daily")
+def change_daily(body: DailyIn, admin: Admin, db: Db) -> FetchStatus:
+    apify.set_daily(db, admin, body.on)
+    db.commit()
+    return _status(db, admin)
 
 
 class ApifyRun(BaseModel):

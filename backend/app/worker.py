@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app import alerts, apify, backups, bid_files, downloads, jobs, scoring
+from app import alerts, apify, backups, bid_files, downloads, file_texts, flow, jobs, scoring
 from app.bids import mark_missed_bids
 from app.db import SessionLocal, utcnow
 from app.ingestion import process_upload, sync_source
@@ -23,6 +23,7 @@ HANDLERS: dict[str, jobs.Handler] = {
     "sync_source": sync_source,
     "send_alerts": alerts.send_alerts,
     "collect_downloads": lambda db, payload, attempt, last: downloads.collect(db),
+    "finish_papers": flow.finish_papers_job,
     "rescore": lambda db, payload, attempt, last: scoring.rescore(db),
 }
 TICK_SECONDS = 30
@@ -74,6 +75,8 @@ def tick() -> None:
     for task in (
         lambda db: mark_missed_bids(db, utcnow()),
         queue_due_syncs,
+        apify.start_daily,
+        flow.fill_all_items,
         scoring.rescore,
         alerts.new_high_bids,
         alerts.bid_deadlines,
@@ -99,6 +102,8 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     log.info("worker started")
+    # Next to the jobs, so that a long scan never keeps "Fetch bids" or an upload waiting.
+    threading.Thread(target=file_texts.run, args=(stop,), daemon=True).start()
     next_tick = next_fetch = 0.0
     while not stop.is_set():
         if time.monotonic() >= next_tick:

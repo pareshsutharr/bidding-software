@@ -64,7 +64,7 @@ def _preparation_done(bid: Bid, now: datetime) -> str | None:
 
 def _rate_approved(bid: Bid, now: datetime) -> str | None:
     if not bid.rate_approved_at:
-        return "Approve the rate on the Rate tab first."
+        return "Approve the price first."
     return _preparation_done(bid, now)  # a paper or product may have changed since
 
 
@@ -84,18 +84,18 @@ class Rule:
     permission: Permission | None  # None = only the system can do this
     reason_required: bool = False
     guard: Guard | None = None
-    form: str | None = None  # the bid page tab where this is recorded together with its facts
+    form: str | None = None  # the part of the bid page where this is recorded together with its facts
 
 
 RULES: dict[str, Rule] = {
-    "shortlist": Rule("Shortlist", {S.NEW: S.SHORTLISTED}, Permission.WORK_BIDS, guard=_open),
+    "shortlist": Rule("Accept", {S.NEW: S.SHORTLISTED}, Permission.WORK_BIDS, guard=_open),
     "exclude": Rule(
-        "Exclude",
+        "Not for us",
         {S.NEW: S.FILTERED_OUT, S.SHORTLISTED: S.FILTERED_OUT},
         Permission.WORK_BIDS,
         reason_required=True,
     ),
-    "restore": Rule("Restore", {S.FILTERED_OUT: S.NEW}, Permission.WORK_BIDS),
+    "restore": Rule("Bring back", {S.FILTERED_OUT: S.NEW}, Permission.WORK_BIDS),
     "request_decision": Rule(
         "Send for approval",
         {S.SHORTLISTED: S.GO_PENDING},
@@ -129,7 +129,7 @@ RULES: dict[str, Rule] = {
         guard=_open,
     ),
     "request_rate": Rule(
-        "Send for rate approval",
+        "Send the price for approval",
         {S.PREPARING: S.RATE_PENDING},
         Permission.WORK_BIDS,
         guard=_preparation_done,
@@ -239,8 +239,11 @@ def transition(
     actor: User | None,
     reason: str | None = None,
     expected_status: str | None = None,
+    quiet: bool = False,
 ) -> None:
-    """Move a bid. The caller must hold the row lock (see bids.lock_bid) and commit."""
+    """Move a bid. The caller must hold the row lock (see bids.lock_bid) and commit.
+
+    quiet: do not ask the managers, because the same person decides in the same press."""
     rule = RULES.get(action)
     if rule is None:
         raise AppError("Unknown action.")
@@ -266,7 +269,7 @@ def transition(
     bid.status = target
     _side_effects(bid, action, source, actor)
     results.clear_undone(db, bid, action, source)
-    if target in (S.GO_PENDING, S.RATE_PENDING):
+    if target in (S.GO_PENDING, S.RATE_PENDING) and not quiet:
         ask_for_approval(db, bid, actor.id if actor else bid.owner_id)  # the owner heard of the change
     audit.record(
         db,
@@ -301,7 +304,7 @@ def take_over(
 
 
 def ask_for_approval(db: Session, bid: Bid, asked_by: int | None) -> None:
-    what = "a rate" if bid.status == S.RATE_PENDING else "a go decision"
+    what = "the price" if bid.status == S.RATE_PENDING else "this bid"
     people = people_with(db, bid.company_id, Permission.DECIDE_BIDS) - {asked_by}
     text = f"{bid.bid_number}: {what} is waiting for your approval."
     link = f"/bids/{bid.id}?tab=rate" if bid.status == S.RATE_PENDING else None

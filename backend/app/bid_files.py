@@ -8,7 +8,7 @@ still has to read it, or when a person brought it back.
 import logging
 from collections.abc import Iterable
 
-from sqlalchemy import ColumnElement, Text, and_, cast, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,7 @@ log = logging.getLogger("bid_files")
 AT_A_TIME = 200
 GONE = (
     "The app removed this PDF after reading it. Everything read from it is saved. "
-    "To open it here, add the PDF again on the Documents tab."
+    "To open it here, add the PDF again in the Check step."
 )
 
 
@@ -45,17 +45,26 @@ def removed_files(db: Session, ids: Iterable[int | None]) -> set[int]:
     return set(db.scalars(query))
 
 
+def read_in_full() -> Select[tuple[int]]:
+    """For a BidDocument in the query around it: whether GeM's layout gave everything, on every page.
+    A page that is a picture stays with its PDF, because a person checks the OCR against it."""
+    scan = func.jsonb_extract_path(
+        BidSourceDetails.data, "scans", cast(BidDocument.file_id, Text), type_=JSONB
+    )
+    return select(BidSourceDetails.id).where(
+        BidSourceDetails.bid_id == BidDocument.bid_id,
+        BidSourceDetails.source == PDF,
+        scan["details"].as_integer() > 0,
+        func.coalesce(func.jsonb_array_length(scan["scanned"]), 0) == 0,
+    )
+
+
 def _not_needed() -> ColumnElement[bool]:
     """Every bid that has this file got all of it, nobody waits for it, and nothing else uses it."""
     scan = func.jsonb_extract_path(
         BidSourceDetails.data, "scans", cast(BidDocument.file_id, Text), type_=JSONB
     )
-    read_well = select(BidSourceDetails.id).where(
-        BidSourceDetails.bid_id == BidDocument.bid_id,
-        BidSourceDetails.source == PDF,
-        func.jsonb_array_length(scan["warnings"]) == 0,
-        scan["details"].as_integer() > 0,
-    )
+    read_well = read_in_full().where(func.jsonb_array_length(scan["warnings"]) == 0)
     on_a_bid = select(BidDocument.id).where(BidDocument.file_id == StoredFile.id)
     uploads = select(UploadItem.id).where(UploadItem.file_id == StoredFile.id)
     reads = select(DocumentRead.id).where(DocumentRead.file_id == StoredFile.id)

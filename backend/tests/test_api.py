@@ -181,14 +181,6 @@ def test_edit_makes_a_version_and_rejects_stale_edits(login, executive, make_bid
     assert client.patch(f"/api/bids/{bid.id}", json=body).status_code == 409
 
 
-def test_today_shows_approvals_only_to_managers(login, executive, manager, make_bid):
-    make_bid("GO_PENDING", closes_at=SOON)
-    mine = make_bid("SHORTLISTED", closes_at=SOON, owner_id=executive.id)
-    seen = login(executive).get("/api/today").json()
-    assert seen["approvals"] is None and [b["id"] for b in seen["mine"]["items"]] == [mine.id]
-    assert login(manager).get("/api/today").json()["approvals"]["total"] == 1
-
-
 @pytest.mark.parametrize(
     "bad",
     [

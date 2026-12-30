@@ -692,6 +692,8 @@ def _scan_file(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str
     if (number := pages.bid_number()) and number != bid.bid_number:
         raise AppError(f"This PDF is for {number}, so nothing was read from it.")
     found = scan(data, pages)
+    if found is None and pages.scanned:
+        raise AppError("This PDF is a scan. The app reads it by OCR, and you check what it finds.")
     if found is None:
         raise AppError("This PDF does not have GeM's usual bid layout, so only the file was kept.")
     counts = {
@@ -702,6 +704,7 @@ def _scan_file(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str
         "terms": len(found.reading.added_terms),
         "atc_file": found.atc_file,
         "warnings": found.warnings,
+        "scanned": pages.scanned,
         "at": utcnow().isoformat(),
     }
     apply_reading(

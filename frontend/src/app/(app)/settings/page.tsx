@@ -1,18 +1,18 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, RefreshCw } from "lucide-react";
+import { BellRing, Building2, DatabaseBackup, DownloadCloud, FileText, History, type LucideIcon, Mail, Pencil, Plus, RefreshCw, Smartphone, Sparkles, Tags, Users2 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Chip, Empty, ErrorState, Loading, PageHeader, Section, selectClass, Toggle, type Tone } from "@/components/common";
-import { useCan, useMe } from "@/components/shell";
+import { useCan, useMe } from "@/components/me";
+import { BackLink } from "@/components/nav";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, errorText } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatNumber, formatStatus, initials } from "@/lib/format";
@@ -28,31 +28,71 @@ const ROLES: [string, string][] = [
   ["admin", "Admin: users and settings only"],
 ];
 
-const TABS = ["users", "letterhead", "reader", "alerts", "backups", "sources"];
+type Place = { href: string; title: string; text: string; icon: LucideIcon; admin?: boolean };
+const PLACES: [string, Place[]][] = [
+  ["Finding bids", [
+    { href: "/keywords", title: "Keywords", text: "The words the app looks for", icon: Tags },
+    { href: "/scoring", title: "Company profile and scoring", text: "What you sell, where you deliver, and how bids are scored", icon: Building2 },
+    { href: "?tab=sources", title: "Fetching bids", text: "Every morning by itself, and how much it may cost", icon: DownloadCloud, admin: true },
+  ]],
+  ["Your company", [
+    { href: "?tab=users", title: "People", text: "Who can log in, and what each person may do", icon: Users2, admin: true },
+    { href: "?tab=letterhead", title: "Letterhead", text: "Printed on the letters the app writes", icon: FileText, admin: true },
+    { href: "/activity", title: "Activity log", text: "Who did what, and when", icon: History },
+  ]],
+  ["For you", [
+    { href: "/alerts", title: "My alerts", text: "Which emails you get", icon: BellRing },
+    { href: "/phone-code", title: "Phone code", text: "A second lock on your login", icon: Smartphone },
+  ]],
+  ["The app itself", [
+    { href: "?tab=reader", title: "AI reader", text: "What it reads, and what it costs", icon: Sparkles, admin: true },
+    { href: "?tab=alerts", title: "Email", text: "Whether emails go out", icon: Mail, admin: true },
+    { href: "?tab=backups", title: "Backups", text: "The last copy of your data", icon: DatabaseBackup, admin: true },
+  ]],
+];
+
+const PARTS: Record<string, [string, React.ComponentType]> = {
+  users: ["People", Users], letterhead: ["Letterhead", LetterheadForm], reader: ["AI reader", Reader],
+  alerts: ["Email", Alerts], backups: ["Backups", Backups], sources: ["Fetching bids", Sources],
+};
 
 export default function SettingsPage() {
-  const can = useCan();
-  const asked = useSearchParams().get("tab") ?? "";
-  if (!can("manage_settings")) return <Empty href="/" action="Go to Today">Only an admin can change settings.</Empty>;
+  const admin = useCan()("manage_settings");
+  const part = PARTS[useSearchParams().get("tab") ?? ""];
+  if (part && !admin) return <Empty href="/settings" action="Back to Settings">Only an admin can change this.</Empty>;
+  if (part) {
+    const [title, Part] = part;
+    return (
+      <>
+        <BackLink href="/settings">Settings</BackLink>
+        <PageHeader title={title} />
+        <Part />
+      </>
+    );
+  }
   return (
     <>
-      <PageHeader title="Settings" description="People, letterhead, AI reader, alerts, backups, and where tenders come from." />
-      <Tabs key={asked} defaultValue={TABS.includes(asked) ? asked : "users"}>
-        <div className="overflow-x-auto pb-1"><TabsList>
-          <TabsTrigger value="users">Users</TabsTrigger>
-          <TabsTrigger value="letterhead">Letterhead</TabsTrigger>
-          <TabsTrigger value="reader">AI reader</TabsTrigger>
-          <TabsTrigger value="alerts">Alerts</TabsTrigger>
-          <TabsTrigger value="backups">Backups</TabsTrigger>
-          <TabsTrigger value="sources">Bid sources</TabsTrigger>
-        </TabsList></div>
-        <TabsContent value="users" className="pt-2"><Users /></TabsContent>
-        <TabsContent value="letterhead" className="pt-2"><LetterheadForm /></TabsContent>
-        <TabsContent value="reader" className="pt-2"><Reader /></TabsContent>
-        <TabsContent value="alerts" className="pt-2"><Alerts /></TabsContent>
-        <TabsContent value="backups" className="pt-2"><Backups /></TabsContent>
-        <TabsContent value="sources" className="pt-2"><Sources /></TabsContent>
-      </Tabs>
+      <PageHeader title="Settings" />
+      <div className="space-y-6">
+        {PLACES.map(([title, places]) => {
+          const shown = places.filter((p) => admin || !p.admin);
+          return shown.length > 0 && (
+            <section key={title} aria-label={title}>
+              <h2 className="mb-2.5 font-semibold">{title}</h2>
+              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {shown.map(({ href, title: name, text, icon: Icon }) => (
+                  <li key={href}>
+                    <Link href={href.startsWith("?") ? `/settings${href}` : href} className="panel flex h-full items-center gap-4 p-4 outline-none transition-colors hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-3 focus-visible:ring-ring/50">
+                      <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><Icon className="size-5" /></span>
+                      <span className="min-w-0"><span className="block font-medium">{name}</span><span className="block text-xs text-muted-foreground">{text}</span></span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
     </>
   );
 }
@@ -64,7 +104,7 @@ function Users() {
   if (users.isError) return <ErrorState error={users.error} retry={users.refetch} />;
   return (
     <div className="max-w-4xl space-y-5">
-      <Section title="Users" count={users.data.length} description="Who can log in, and what each person may do." action={<Button size="sm" onClick={() => setEditing("new")}><Plus aria-hidden />Add user</Button>}>
+      <Section title="People" label="Users" count={users.data.length} description="Who can log in, and what each person may do." action={<Button size="sm" onClick={() => setEditing("new")}><Plus aria-hidden />Add user</Button>}>
         <ul className="divide-y">
           {users.data.map((u) => (
             <li key={u.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
@@ -201,7 +241,6 @@ function Sources() {
   if (sources.isError) return <ErrorState error={sources.error} retry={sources.refetch} />;
   return (
     <div className="max-w-4xl space-y-4">
-      <p className="text-muted-foreground">New tenders come in with “Fetch bids” on the Dashboard, from Uploads, or by hand from the Tender Inbox.</p>
       <GemSource />
       {sources.data.map((s) => (
         <section key={s.id} aria-label={s.name} className="panel overflow-hidden">

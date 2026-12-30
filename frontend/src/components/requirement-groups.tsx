@@ -5,7 +5,7 @@ import { Deadline, MockBadge } from "@/components/common";
 import { RequirementItem } from "@/components/requirements";
 import type { BidRequirements } from "@/lib/types";
 
-/** Requirements of several tenders, one box for each tender. */
+/** Requirements of several bids, one box for each bid. */
 export function RequirementGroups({ bids }: { bids: BidRequirements[] }) {
   return (
     <div className="space-y-4">

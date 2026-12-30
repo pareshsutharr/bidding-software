@@ -28,8 +28,8 @@ export default function ReportsPage() {
         <select aria-label="Period" className={selectClass} value={period} onChange={(e) => setPeriod(e.target.value)}>
           <option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option><option value="all">All time</option>
         </select>
-        <a href={`/api/reports/tenders.csv?period=${period}&view=mine`} download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><Download aria-hidden />My tenders (CSV)</a>
-        <a href={`/api/reports/tenders.csv?period=${period}&view=all`} download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><Download aria-hidden />All tenders (CSV)</a>
+        <a href={`/api/reports/tenders.csv?period=${period}&view=mine`} download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><Download aria-hidden />My bids (CSV)</a>
+        <a href={`/api/reports/tenders.csv?period=${period}&view=all`} download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><Download aria-hidden />All bids (CSV)</a>
       </PageHeader>
       {report.isPending ? <Loading /> : report.isError ? <ErrorState error={report.error} retry={report.refetch} /> : <Figures r={report.data} />}
       <Results period={period} />
@@ -47,17 +47,17 @@ function Figures({ r }: { r: Report }) {
         ...([["Turned down", r.turned_down], ["Lost", r.lost], ["Disqualified", r.disqualified], ["Missed", r.missed]] as const).map(([label, n]) => [label, <b key={label} className="font-semibold tabular-nums">{formatNumber(n)}</b>] as const),
         ["Order value of bids won", <span key="value"><b className="font-semibold">{r.won ? formatMoney(r.won_value) : "none won yet"}</b>{r.won_value_unknown > 0 && <span className="text-xs text-muted-foreground"> ({r.won_value_unknown} won without an order value)</span>}</span>],
       ]} />
-      <p className="text-xs text-muted-foreground">Each number counts tenders that took that step in this period. Won, lost and disqualified are counted by the date of the result.</p>
+      <p className="text-xs text-muted-foreground">Each number counts bids that took that step in this period. Won, lost and disqualified are counted by the date of the result.</p>
       <div className="grid items-start gap-5 lg:grid-cols-2">
-        <Section title="Workload" description="Accepted tenders of each person">
-          {r.people.length === 0 ? <p className="px-5 py-4 text-muted-foreground">No accepted tender has an owner yet.</p> : (
+        <Section title="Workload" description="Accepted bids of each person">
+          {r.people.length === 0 ? <p className="px-5 py-4 text-muted-foreground">No accepted bid has an owner yet.</p> : (
             <div className="overflow-x-auto"><table className="w-full text-left">
               <thead className="table-head"><tr><th className="px-5 py-3">Name</th><th className="px-3 py-3 text-right">To submit</th><th className="px-3 py-3 text-right">Closing in 7 days</th><th className="px-3 py-3 text-right">Waiting for result</th><th className="px-3 py-3 text-right">Submitted</th><th className="px-5 py-3 text-right">Won</th></tr></thead>
               <tbody className="divide-y">{r.people.map((p) => <tr key={p.name}><td className="px-5 py-3 font-medium">{p.name}</td>{[p.open, p.due_soon, p.waiting, p.submitted, p.won].map((n, i) => <td key={i} className="px-3 py-3 text-right tabular-nums last:pr-5">{n}</td>)}</tr>)}</tbody>
             </table></div>
           )}
         </Section>
-        <Reasons title="Why tenders were turned down" rows={r.reasons} none="None were turned down." />
+        <Reasons title="Why bids were turned down" rows={r.reasons} none="None were turned down." />
       </div>
     </div>
   );
@@ -76,9 +76,9 @@ function Results({ period }: { period: string }) {
   const found = a.funnel[0][1];
   return (
     <div className="mt-5 space-y-5">
-      <Section title="From found to won" description="Follows the tenders added in this period, so recent ones may still move on.">
+      <Section title="From found to won" description="Follows the bids added in this period, so recent ones may still move on.">
         <div className="overflow-x-auto"><table className="w-full text-left">
-          <thead className="table-head"><tr><th className="px-5 py-3">Step</th><th className="w-2/5 px-3 py-3 max-md:hidden"><span className="sr-only">Bar</span></th><th className="px-3 py-3 text-right">Tenders</th><th className="px-3 py-3 text-right">Of the step before</th><th className="px-5 py-3 text-right">Of all found</th></tr></thead>
+          <thead className="table-head"><tr><th className="px-5 py-3">Step</th><th className="w-2/5 px-3 py-3 max-md:hidden"><span className="sr-only">Bar</span></th><th className="px-3 py-3 text-right">Bids</th><th className="px-3 py-3 text-right">Of the step before</th><th className="px-5 py-3 text-right">Of all found</th></tr></thead>
           <tbody className="divide-y">{a.funnel.map(([step, n], i) => (
             <tr key={step}><td className="px-5 py-3 font-medium">{step}</td><td className="px-3 py-3 max-md:hidden"><Bar part={n} whole={found} /></td><td className="px-3 py-3 text-right font-medium tabular-nums">{formatNumber(n)}</td><td className="px-3 py-3 text-right tabular-nums">{i ? share(n, a.funnel[i - 1][1]) : ""}</td><td className="px-5 py-3 text-right tabular-nums">{i ? share(n, found) : ""}</td></tr>
           ))}</tbody>

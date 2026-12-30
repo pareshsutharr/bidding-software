@@ -1,9 +1,8 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { DESK, enterPassword as password, fits, home, PASSWORD, PHONE, send } from "./app";
 
 // Run this one alone: for a moment it makes the phone code a must for every manager and admin.
-const PASSWORD = "demo-password-123";
-test.use({ actionTimeout: 10_000 });
 
 /** The code an authenticator app shows (RFC 6238). */
 function codeOf(key: string, step: number) {
@@ -21,20 +20,7 @@ async function freshCode(page: Page, key: string) {
   used[key] = Math.max(now(), (used[key] ?? 0) + 1);
   return codeOf(key, used[key]);
 }
-const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
-async function password(page: Page, email: string) {
-  await page.context().clearCookies();
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Log in" }).click();
-}
-async function send(page: Page, method: string, path: string, data?: unknown) {
-  const r = await page.request.fetch(`/api${path}`, { method, data, headers: { "X-Requested-With": "gem-bids" } });
-  expect(r.ok(), `${method} ${path}: ${await r.text()}`).toBeTruthy();
-  return r.status() === 204 ? null : r.json();
-}
 /** From the button to the recovery codes. */
 async function setUp(page: Page) {
   await page.getByRole("button", { name: "Set up the phone code" }).click();
@@ -56,10 +42,9 @@ test("phone code at login", async ({ page }) => {
   test.setTimeout(240_000);
   const id = String(Date.now()).slice(-8);
   const [boss, lead] = [`boss-${id}@gem-e2e.in`, `lead-${id}@gem-e2e.in`];
-  const dashboard = page.getByRole("heading", { name: "Dashboard" });
 
   await password(page, "admin@example.com");
-  await expect(dashboard).toBeVisible();
+  await expect(home(page)).toBeVisible();
   await send(page, "POST", "/users", { name: `Boss ${id}`, email: boss, roles: ["manager", "admin"], password: PASSWORD });
   await send(page, "POST", "/users", { name: `Lead ${id}`, email: lead, roles: ["manager"], password: PASSWORD });
 
@@ -73,7 +58,7 @@ test("phone code at login", async ({ page }) => {
   await expect(page.getByText("8 of 8 recovery codes left.")).toBeVisible();
 
   // The password alone is no longer enough, also on a phone.
-  await page.setViewportSize({ width: 390, height: 800 });
+  await page.setViewportSize(PHONE);
   await password(page, boss);
   const code = page.getByLabel("6-digit code from your phone");
   await expect(code).toBeFocused();
@@ -83,21 +68,21 @@ test("phone code at login", async ({ page }) => {
   await expect(page.getByRole("alert").filter({ hasText: "That code is not right" })).toBeVisible();
   await code.fill(await freshCode(page, key));
   await page.keyboard.press("Enter");
-  await expect(dashboard).toBeVisible();
+  await expect(home(page)).toBeVisible();
 
   // Without the phone, a recovery code works once.
   await password(page, boss);
   await page.getByRole("button", { name: "I do not have my phone" }).click();
   await page.getByLabel("Recovery code").fill(recovery[0].toLowerCase());
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(dashboard).toBeVisible();
+  await expect(home(page)).toBeVisible();
   await page.goto("/phone-code");
   await expect(page.getByText("7 of 8 recovery codes left.")).toBeVisible();
   await fits(page);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize(DESK);
 
   // The company asks managers and admins for it: someone without it can do nothing else first.
-  await page.goto("/settings");
+  await page.goto("/settings?tab=users");
   try {
     await page.getByLabel("Who must use a phone code at login").selectOption("deciders");
     await expect(page.getByText("Saved.")).toBeVisible();
@@ -108,7 +93,7 @@ test("phone code at login", async ({ page }) => {
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange"))); // back from saving them elsewhere
     await expect(page.getByRole("button", { name: "I have saved them" })).toBeVisible();
     await page.getByRole("button", { name: "I have saved them" }).click();
-    await expect(dashboard).toBeVisible();
+    await expect(home(page)).toBeVisible();
   } finally {
     await page.context().clearCookies();
     await send(page, "POST", "/auth/login", { email: boss, password: PASSWORD, code: recovery[1] });
@@ -116,14 +101,14 @@ test("phone code at login", async ({ page }) => {
   }
 
   // An admin helps someone who lost the phone.
-  await page.goto("/settings");
+  await page.goto("/settings?tab=users");
   await expect(page.getByRole("listitem").filter({ hasText: lead })).toContainText("Phone code on");
   await page.getByRole("button", { name: `Edit Lead ${id}` }).click();
   await page.getByRole("checkbox", { name: "Turn off their phone code" }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: lead })).toContainText("Phone code off");
   await password(page, lead);
-  await expect(dashboard).toBeVisible();
+  await expect(home(page)).toBeVisible();
 });
 
 test("a failed backup stays visible to an admin", async ({ page }) => {
@@ -133,9 +118,9 @@ test("a failed backup stays visible to an admin", async ({ page }) => {
   await password(page, "admin@example.com");
   await expect(page.getByRole("status").filter({ hasText: "could not be saved" })).toBeVisible();
   await page.getByRole("link", { name: "See the backups" }).click();
-  await expect(page.getByRole("tab", { name: "Backups" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Backups", level: 1 })).toBeVisible();
   await expect(page.getByRole("region", { name: "Last backups" }).getByText("Failed")).toBeVisible();
   await password(page, "manager@example.com");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(home(page)).toBeVisible();
   await expect(page.getByText("could not be saved")).toHaveCount(0);
 });

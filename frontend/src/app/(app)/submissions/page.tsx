@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Deadline, Empty, ErrorState, Known, Loading, MockBadge, PageHeader, StatusBadge } from "@/components/common";
 import { Pager } from "@/components/pager";
@@ -12,18 +13,19 @@ import type { Stage, SubmissionPage, SubmissionRow } from "@/lib/types";
 
 const SIZE = 50;
 const STAGES: [Stage, string, string][] = [
-  ["ready", "Ready to submit", "No bid is ready to submit. A bid comes here when its rate is approved."],
+  ["ready", "Ready to submit", "No bid is ready to submit. A bid comes here when its price is approved."],
   ["waiting", "Waiting for the result", "No submitted bid is waiting for a result."],
   ["finished", "Finished", "No result has been recorded yet."],
 ];
 
 export default function SubmissionsPage() {
-  const [stage, setStage] = useState<Stage>("waiting");
+  const asked = useSearchParams().get("stage");
+  const [stage, setStage] = useState<Stage>(STAGES.find(([key]) => key === asked)?.[0] ?? "waiting");
   const [page, setPage] = useState(1);
   const list = useQuery({ queryKey: ["submissions", stage, page], queryFn: () => api<SubmissionPage>(`/submissions?stage=${stage}&page=${page}&page_size=${SIZE}`), placeholderData: keepPreviousData });
   return (
     <>
-      <PageHeader title="Submissions & Results" description="Bids that are ready for GeM, bids that wait for a result, and how the finished ones ended." />
+      <PageHeader title="Submitted and results" description="Bids ready for GeM, bids that wait for the buyer, and how the finished ones ended." />
       <Tabs value={stage} onValueChange={(value) => { setStage(value as Stage); setPage(1); }}>
         <div className="overflow-x-auto"><TabsList>{STAGES.map(([key, label]) => <TabsTrigger key={key} value={key}>{label} ({list.data?.counts[key] ?? "…"})</TabsTrigger>)}</TabsList></div>
       </Tabs>

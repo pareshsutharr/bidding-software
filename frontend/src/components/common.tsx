@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowRight, Inbox, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowRight, ChevronDown, Inbox, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -81,10 +81,12 @@ const URGENCY: Record<Urgency, string> = {
 /**
  * `past` is said when the time is over and someone still has to act, instead of "Closed".
  * `exact`: a person entered this time. Otherwise it is the closing time of a bid, and often only its date is known.
+ * `short`: one line. The date is shown when the pointer rests on it.
  */
-export function Deadline({ at, className, past, exact }: { at: string | null; className?: string; past?: string; exact?: boolean }) {
+export function Deadline({ at, className, past, exact, short }: { at: string | null; className?: string; past?: string; exact?: boolean; short?: boolean }) {
   const left = timeLeft(at, useMinute() * 60_000, !exact && at !== null && timeNotKnown(at));
   const { text, urgency } = past && left.urgency === "closed" ? { text: past, urgency: "urgent" as const } : left;
+  if (short) return <span title={at ? formatBidDate(at) : undefined} className={cn("block whitespace-nowrap", URGENCY[urgency], className)}>{text.endsWith(" left") ? `Closes in ${text.slice(0, -5)}` : text}</span>;
   return (
     <span className={cn("block whitespace-nowrap", className)}>
       <span className={URGENCY[urgency]}>{text}</span>
@@ -102,7 +104,7 @@ export function PageHeader({ title, description, children }: { title: string; de
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
       <div className="min-w-0 flex-1 basis-80">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-[1.375rem]">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
         {description && <p className="mt-1 max-w-3xl text-muted-foreground">{description}</p>}
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
@@ -132,9 +134,9 @@ export function Toggle({ on, className, ...props }: { on: boolean } & React.Comp
 }
 
 /** A white card with a heading, used for every group of facts, rows or boxes. */
-export function Section({ title, label = title, count, description, action, className, children }: { title: string; label?: string; count?: number; description?: React.ReactNode; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
+export function Section({ id, title, label = title, count, description, action, className, children }: { id?: string; title: string; label?: string; count?: number; description?: React.ReactNode; action?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
-    <section aria-label={label} className={cn("panel min-w-0 overflow-hidden", className)}>
+    <section id={id} aria-label={label} className={cn("panel min-w-0 scroll-mt-20 overflow-hidden", className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-5 py-3.5">
         <div className="min-w-0">
           <h2 className="font-semibold">{title}{count !== undefined && <span className="font-normal text-muted-foreground tabular-nums"> ({formatNumber(count)})</span>}</h2>
@@ -145,6 +147,24 @@ export function Section({ title, label = title, count, description, action, clas
       {children}
     </section>
   );
+}
+
+/** A card that is closed until someone wants to see more. */
+export function Fold({ id, title, note, open, className, children, ...props }: { title: string; note?: React.ReactNode } & Omit<React.ComponentProps<"details">, "title">) {
+  return (
+    <details id={id} open={open} className={cn("panel group/fold min-w-0 scroll-mt-20 overflow-hidden", className)} {...props}>
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 outline-none hover:bg-muted/40 focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1"><span className="font-semibold">{title}</span>{note && <span className="block text-xs text-muted-foreground">{note}</span>}</span>
+        <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground transition-transform group-open/fold:rotate-180" />
+      </summary>
+      <div className="border-t">{children}</div>
+    </details>
+  );
+}
+
+/** Something to know before going on. */
+export function Notice({ children, tone = "amber" }: { children: React.ReactNode; tone?: "amber" | "red" }) {
+  return <div role="status" className={cn("rounded-xl border p-3.5", tone === "red" ? "border-red-200 bg-red-50 text-red-900" : "border-amber-200 bg-amber-50 text-amber-900")}>{children}</div>;
 }
 
 /** The link at the top right of a Section. */

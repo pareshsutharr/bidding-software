@@ -643,6 +643,38 @@ def test_the_real_cost_is_taken_over_once_apify_has_counted_everything(db, fake,
     assert apify.read_config(apify.find_source(db, run.company_id)).unsettled == []
 
 
+def test_every_morning_only_after_an_admin_asked_for_it(
+    db, fake, keyword, press, work, login, admin, executive, monkeypatch, limits
+):
+    keyword("Sofa")
+    clock = {"now": datetime(2027, 1, 4, 6, tzinfo=UTC)}  # 11:30 in India
+    monkeypatch.setattr(apify, "utcnow", lambda: clock["now"])
+    assert apify.start_daily(db) == 0 and press.status()["daily"] is False
+    assert press.client.put("/api/gem/daily", json={"on": True}).status_code == 403
+    boss = login(admin)
+    assert boss.put("/api/gem/daily", json={"on": True}).json()["daily"] is True
+    assert apify.start_daily(db) == 0  # the switch itself spends nothing: it begins tomorrow
+
+    clock["now"] = datetime(2027, 1, 5, 2, tzinfo=UTC)  # 07:30 in India
+    assert apify.start_daily(db) == 0
+    clock["now"] = datetime(2027, 1, 5, 3, tzinfo=UTC)  # 08:30
+    assert [apify.start_daily(db), apify.start_daily(db)] == [1, 0]
+    work()
+    assert len(fake.starts) == 1
+
+    limits(daily="0.00")
+    clock["now"] += timedelta(days=1)
+    assert apify.start_daily(db) == 0
+    assert "limit for today" in press.status()["daily_problem"]
+    assert apify.start_daily(db) == 0 and len(fake.starts) == 1
+    limits(enabled=False)
+    clock["now"] += timedelta(days=1)
+    assert apify.start_daily(db) == 0
+    limits()
+    boss.put("/api/gem/daily", json={"on": False})
+    assert apify.start_daily(db) == 0
+
+
 def test_days_and_months_follow_indian_time(db, fake, keyword, press, work, monkeypatch):
     keyword("Sofa")
     press()
@@ -699,10 +731,20 @@ def test_nothing_but_the_apify_client_can_reach_the_internet_for_bids():
     assert names_gem <= {"tender_iq.py", "apify_gem.py"}
     can_send = re.compile(
         r"^\s*(?:import|from)\s+(?:httpx|httpx2|requests|aiohttp|urllib3|urllib\.request|http\.client"
-        r"|websockets|playwright|selenium|pyppeteer|subprocess)\b|socket\.(?:socket|create_connection)",
+        r"|websockets|playwright|selenium|pyppeteer)\b|socket\.(?:socket|create_connection)",
         re.MULTILINE,
     )
     assert [f.name for f in files if can_send.search(f.read_text())] == []
+    # One other program may be started: Tesseract on this computer, always with the same words after its name.
+    starts = re.compile(
+        r"\b(?:subprocess|pty)\b|\bos\.(?:system|popen|exec|spawn|posix_spawn)|create_subprocess"
+    )
+    assert [f.name for f in files if starts.search(f.read_text())] == ["ocr.py"]
+    ocr = next(f for f in files if f.name == "ocr.py").read_text()
+    assert re.findall(r"subprocess\.(?!TimeoutExpired|CalledProcessError)(\w+)\(\s*(?:#.*\s*)?(.*)", ocr) == [
+        ("run", '[PROGRAM, "stdin", "stdout", "-l", LANGUAGES, "--psm", "1", "tsv"],')
+    ]
+    assert 'PROGRAM = "tesseract"' in ocr
     asks_apify = re.compile(r"^\s*(?:import|from)\s+apify_client(?!\.errors)", re.MULTILINE)
     assert [f.name for f in files if asks_apify.search(f.read_text())] == ["apify_gem.py"]
 

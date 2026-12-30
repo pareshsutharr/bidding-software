@@ -9,7 +9,7 @@ import { Field, moneyInput, read, readText } from "@/components/field";
 import { FileButton } from "@/components/files";
 import { ImportSummary } from "@/components/import-result";
 import { Pager } from "@/components/pager";
-import { useCan } from "@/components/shell";
+import { useCan } from "@/components/me";
 import { readSpecs, SpecList, SpecsField } from "@/components/specs";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -42,7 +42,7 @@ export default function CatalogueScreen() {
   });
   return (
     <>
-      <PageHeader title="Catalogue" description={`The products you sell. The more specifications you enter, the better the app can compare them with a tender. In a file, every extra column is read as a specification${can("view_costs") ? ", and a “Purchase price” column is seen by managers only" : ""}.`}>
+      <PageHeader title="Products" description={`What you sell. The more specifications you enter, the better the app compares them with a bid. In a file, every extra column is a specification${can("view_costs") ? ", and only managers see a “Purchase price” column" : ""}.`}>
         {can("work_bids") && (
           <>
             <a href="/api/catalogue-template.csv" download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><FileSpreadsheet aria-hidden />Empty sheet (CSV)</a>
@@ -72,7 +72,7 @@ export default function CatalogueScreen() {
                 {can("work_bids") && (
                   <div className="flex gap-1">
                     <Button size="icon-sm" variant="ghost" title="Edit" aria-label={`Edit ${i.name}`} onClick={() => setEditing(i)}><Pencil aria-hidden /></Button>
-                    <Button size="icon-sm" variant="ghost" className="text-red-700" title="Remove" aria-label={`Remove ${i.name}`} disabled={remove.isPending} onClick={() => window.confirm(`Remove "${i.name}"? Open tenders that use it will need another product.`) && remove.mutate(i.id)}><Trash2 aria-hidden /></Button>
+                    <Button size="icon-sm" variant="ghost" className="text-red-700" title="Remove" aria-label={`Remove ${i.name}`} disabled={remove.isPending} onClick={() => window.confirm(`Remove "${i.name}"? Open bids that use it will need another product.`) && remove.mutate(i.id)}><Trash2 aria-hidden /></Button>
                   </div>
                 )}
               </li>
@@ -108,7 +108,7 @@ function ItemDialog({ item, purchase, onClose }: { item: CatalogueItem | null; p
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }}>
           <DialogHeader>
             <DialogTitle>{item ? "Edit product" : "Add product"}</DialogTitle>
-            {item && <DialogDescription>If you change what the product is, open tenders that use it must confirm it again.</DialogDescription>}
+            {item && <DialogDescription>If you change what the product is, open bids that use it must confirm it again.</DialogDescription>}
           </DialogHeader>
           <Field name="name" label="Name" defaultValue={item?.name} required minLength={2} maxLength={300} />
           <div className="grid gap-3 sm:grid-cols-2">

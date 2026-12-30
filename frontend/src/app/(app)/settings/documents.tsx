@@ -23,7 +23,7 @@ export function LetterheadForm() {
   if (head.isPending) return <Loading rows={4} />;
   if (head.isError) return <ErrorState error={head.error} retry={head.refetch} />;
   return (
-    <Section title="Letterhead" className="max-w-3xl" description="Printed at the top of letters made for a tender. Letters are always unsigned: a person signs and stamps the printed copy.">
+    <Section title="Letterhead" className="max-w-3xl" description="Printed at the top of letters made for a bid. Letters are always unsigned: a person signs and stamps the printed copy.">
       <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }}>
         {FIELDS.map(([name, label, max]) => <div key={name} className="space-y-1"><Label htmlFor={`head-${name}`}>{label}</Label><Input id={`head-${name}`} name={name} defaultValue={head.data?.[name] ?? ""} maxLength={max} required={name === "name"} /></div>)}
         {save.isError && <ErrorState error={save.error} />}

@@ -13,6 +13,7 @@ export default defineConfig({
     channel: (process.env.E2E_CHANNEL ?? "chrome") || undefined,
     baseURL: process.env.E2E_URL ?? "http://127.0.0.1:3000",
     timezoneId: "America/New_York", // the app must show IST whatever the computer's zone
+    actionTimeout: 10_000,
     screenshot: "only-on-failure",
   },
 });

@@ -39,12 +39,13 @@ type Props = {
   multiple?: boolean;
   pending?: boolean;
   variant?: "default" | "outline" | "ghost";
+  size?: "sm" | "default" | "lg";
   /** Only the picture is shown; the label is read out and appears on hover. */
   iconOnly?: boolean;
   onPick: (files: File[]) => void;
 };
 
-export function FileButton({ label, name, accept = PAPERS, multiple, pending, variant = "outline", iconOnly, onPick }: Props) {
+export function FileButton({ label, name, accept = PAPERS, multiple, pending, variant = "outline", size = "sm", iconOnly, onPick }: Props) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -62,7 +63,7 @@ export function FileButton({ label, name, accept = PAPERS, multiple, pending, va
           if (files.length) onPick(files);
         }}
       />
-      <Button size={iconOnly ? "icon-sm" : "sm"} variant={variant} disabled={pending} title={iconOnly ? label : undefined} aria-label={iconOnly ? label : undefined} onClick={() => input.current?.click()}><Upload aria-hidden />{!iconOnly && (pending ? "Uploading…" : label)}</Button>
+      <Button size={iconOnly ? "icon-sm" : size} variant={variant} disabled={pending} title={iconOnly ? label : undefined} aria-label={iconOnly ? label : undefined} onClick={() => input.current?.click()}><Upload aria-hidden />{!iconOnly && (pending ? "Uploading…" : label)}</Button>
     </>
   );
 }

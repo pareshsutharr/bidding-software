@@ -77,7 +77,7 @@ docker compose ps
 
 The first start takes some minutes. Then open `https://bids.yourcompany.in` and log in as the admin. Change your password, remove `BOOTSTRAP_ADMIN_PASSWORD` from `.env`, and add your team under Settings.
 
-Then set up the phone code: your name at the top right, Phone code. When yours works, choose under Settings, Users who else must use one. For a server that is open to the internet, choose Everyone.
+Then set up the phone code under Settings, Phone code. When yours works, choose under Settings, People who else must use one. For a server that is open to the internet, choose Everyone.
 
 An admin login cannot approve bids or see costs. Give yourself the Manager role as well if you need to.
 
@@ -89,7 +89,7 @@ An admin login cannot approve bids or see costs. Give yourself the Manager role 
 docker compose exec api python -m app.bootstrap --turn-off-phone-code you@yourcompany.in
 ```
 
-Log in with the password and set the phone code up again. For anyone else, an admin does this under Settings, Users.
+Log in with the password and set the phone code up again. For anyone else, an admin does this under Settings, People.
 
 ### If demo logins block the start
 
@@ -188,8 +188,8 @@ Do this at least once a month even if the app has not changed, because it also b
 | The newest backup is from last night | Settings, Backups. The reason for a failure is in `backups/backup.log` |
 | A copy exists somewhere else | Look at the other place |
 | The disk has space | `df -h /` |
-| People who left cannot log in, and the others have the phone code on | Settings, Users |
-| Emails go out | Settings, Alerts |
+| People who left cannot log in, and the others have the phone code on | Settings, People |
+| Emails go out | Settings, Email |
 | Locked logins you cannot explain | Activity Log, as an admin |
 
 ## Good to know
@@ -200,7 +200,7 @@ Do this at least once a month even if the app has not changed, because it also b
 
 ## The site on Vercel
 
-Optional. The pages and the API then run on Vercel. The database is at Supabase, and the files are in a private Supabase Storage bucket (or Amazon S3). **Fetching bids, reading PDFs, scoring and emails still need the worker, so one computer or server must keep running the app** with the same database, bucket and `SECRET_KEY`.
+Optional. The pages and the API then run on Vercel. The database is at Supabase, and the files are in a private Supabase Storage bucket (or Amazon S3). **Fetching bids, reading PDFs, OCR, scoring and emails still need the worker, so one computer or server must keep running the app** with the same database, bucket and `SECRET_KEY`.
 
 1. Move the database to Supabase and the files to the bucket first, as described above.
 2. In Vercel, under Settings, Environment Variables, add these for **Production** only:

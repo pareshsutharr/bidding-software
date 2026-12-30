@@ -262,7 +262,7 @@ def test_a_copied_submission_can_be_undone(db, run, manager, login):
     body = {"action": "withdraw_submission", "from_status": "SUBMITTED", "reason": "Marked by mistake"}
     assert client.post(f"/api/bids/{bid.id}/transition", json=body).status_code == 200
     screen = client.get(f"/api/bids/{bid.id}/submission").json()
-    assert screen["elsewhere"] is None and "No rate was approved" in screen["blocked"]
+    assert screen["elsewhere"] is None and "No price was approved" in screen["blocked"]
     run(SENT, activity=[SENT_LOG])
     assert bid_of(db, SENT["id"]).status == "READY_TO_SUBMIT"
 

@@ -13,6 +13,7 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `bids` | The current state of each bid. Unique by company and bid number |
 | `bid_versions` | A full copy of the bid at each version, with the differences. Append-only |
 | `stored_files`, `bid_documents` | Original files, found by SHA-256 hash, and which bids they belong to. `removed_at` is set when a bid PDF was removed after reading; the row stays, so the same PDF is not taken in again. `kept` means a person brought it back, so it is not removed a second time |
+| `file_texts` | What the worker found when it looked into a file, one row per file. `scans` holds the words of each scanned page of a buyer's file, without email addresses. `dates` holds the expiry dates printed in one of our papers, each with its page and words; the rest of our papers' text is not kept. `status` is `reading`, `done` or `failed` |
 | `upload_items` | Each uploaded file and its result. For a bid PDF, `result.scan` counts what was read from it, or says why it could not be read |
 | `data_sources`, `sync_runs` | Bid sources, their settings, and run history with maximum and actual cost |
 | `keywords` | Words to match, how to match them, and words to leave out |
@@ -25,7 +26,7 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `letterheads`, `bid_letters` | Company letterhead, and the letter text for each bid |
 | `submission_packages` | Each package version, its PDFs, and a fingerprint that shows when it is out of date |
 | `catalogue_items` | Our products and their specifications. Never holds a cost |
-| `bid_lines` | Each item of a bid, the product a person confirmed for it, and the comparison as it was confirmed |
+| `bid_lines` | Each item of a bid, where it came from (`pdf`, `apify` or `manual`), the product a person confirmed for it, and the comparison as it was confirmed |
 | `rate_versions` | Each proposed set of rates and the decision on it. Holds nothing about cost, so everyone may see it |
 | `past_prices` | Our rate and the L1 rate of finished tenders. `bid_id` is set when the row came from the result of one of our bids, and it follows that result |
 | `submissions` | One for each submitted bid: time, reference, total shown on GeM, acknowledgement file, and the package and rate version that were used. Never a GeM password or OTP |
@@ -48,7 +49,9 @@ Each phase adds the tables it uses, so no table exists without working code behi
 
 What the app's own reader found is never replaced by AI. AI only adds what is missing.
 
-A row with source `tender_iq` holds what was copied from GeM Tender IQ. It is the least trusted source.
+Values that OCR reads from a buyer's scan are worked out from `file_texts` each time and never saved here. They are shown as source `ocr`, the least trusted of all, and never count as checked. When a person uses one, it goes into the bid like a value typed by hand, with a line in the history.
+
+A row with source `tender_iq` holds what was copied from GeM Tender IQ. Only `ocr` is trusted less.
 
 The row of kind `apify_gem` in `data_sources` is for the button "Fetch bids". Its `config` holds the spending limits, when each keyword was last fetched, and `fetch`: the press that is running, or the last one, with the keywords still to do and how many rows are saved. Each keyword is one row in `sync_runs`, with the run's id at Apify, the most it may cost and what it did cost. That row is saved before Apify is asked, so a crash can never hide a paid run. Until the real cost is known, the maximum counts against the limits.
 

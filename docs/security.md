@@ -41,14 +41,15 @@ Secrets are only in `.env`. The app never asks for a GeM password or OTP.
 
 ## What is not covered
 
-- **The phone code is off until someone turns it on.** Without it, a stolen password is enough to get in. Make it a must under Settings, Users.
+- **The phone code is off until someone turns it on.** Without it, a stolen password is enough to get in. Make it a must under Settings, People.
 - **The phone code does not stop a fake login page.** Someone who types the password and the code into a copy of this site gives both away. Always check the address in the browser.
 - **An admin can turn off someone's phone code and set a new password**, and could then log in as that person. Both are in the Activity Log, and the person is told in the app. Give the Admin role to few people.
 - **Uploads are not scanned for viruses.** A file from a stranger is as risky as an email attachment.
 - **The app cannot see whether a copy of the backups exists in another place**, or whether a backup can be restored. It warns only when a backup fails or none comes. See the monthly checks in `server-setup.md`.
 - **Files and the database are not encrypted by the app.** Use a provider that encrypts disks, and protect the backups.
 - **With the database at Supabase, all bids, prices and user names are stored there**, on servers of a US company in the region you choose. Use a strong Supabase login with two steps, because whoever has it can read everything. Uploaded files stay with the app.
-- **Bid PDFs go to Anthropic** only when someone presses "Read with AI", or ticks "Also read each PDF with AI" on the Uploads page. That box is off by default. The normal reading of a GeM PDF happens on your own server and sends nothing out. Company papers never go to Anthropic.
+- **Bid PDFs go to Anthropic** only when someone presses "Read with AI", or ticks "Also read each PDF with AI" on the Upload files page. That box is off by default. The normal reading of a GeM PDF happens on your own server and sends nothing out. Company papers never go to Anthropic.
+- **OCR runs in the background worker** with Tesseract, on the same computer, and sends nothing out. Each page has a time limit, and a file with more than 200 scanned pages is not read. The words are shown as plain text and never followed as an instruction. From our own papers only the lines with an expiry date are kept.
 - **The Downloads folder** is connected only when you add `compose.downloads.yaml`, only to the background worker, and only for reading. The worker could read other files there, but its code opens only files named like a GeM bid PDF. Links to other files are skipped.
 - **"Fetch bids" uses Apify**, a company in the Czech Republic, and there an unofficial tool that somebody else wrote. Apify gets your active keywords, one by one, and nothing else about your company or your bids. This server never contacts GeM itself, and never logs in there. Apify's tool reads GeM's public pages through Indian home-internet addresses.
 - **The Apify token** is only in `.env` and in the memory of the server. It is never sent to the browser or written to a log. Whoever has it can spend your Apify credit. If it gets out, make a new one in Apify Console. The app's daily and monthly limits protect against surprises in the app, not against a stolen token, so set a limit in Apify too.

@@ -21,12 +21,12 @@ def test_turning_the_mock_source_off_hides_mock_bids_everywhere(db, company, log
     client = login(manager)
 
     def seen():
-        today, notes = client.get("/api/today").json(), client.get("/api/notifications").json()
+        work, notes = client.get("/api/work").json(), client.get("/api/notifications").json()
         facets = client.get("/api/bids/facets").json()
         return (
             client.get("/api/bids").json()["total"],
-            today["approvals"]["total"],
-            today["unowned"],
+            work["total"],
+            client.get("/api/home").json()["in_work"],
             len(notes["items"]),
             notes["unread"],
             facets["has_mock"],

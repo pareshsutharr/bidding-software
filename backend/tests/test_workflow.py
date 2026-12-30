@@ -88,7 +88,7 @@ def test_both_preparation_tracks_are_needed(db, make_bid, executive):
 
 
 def test_rate_and_submission_need_their_records(db, make_bid, manager):
-    with pytest.raises(Conflict, match="rate"):
+    with pytest.raises(Conflict, match="price"):
         transition(db, make_bid(S.RATE_PENDING), "approve_rate", manager)
     with pytest.raises(Conflict, match="reference"):
         transition(db, make_bid(S.READY_TO_SUBMIT, rate_approved_at=utcnow()), "record_submission", manager)

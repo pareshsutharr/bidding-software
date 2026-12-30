@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Chip, ErrorState, selectClass, type Tone } from "@/components/common";
+import { useOpenFile } from "@/components/files";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,38 @@ import type { CompanyDocument, DocumentType, Expiry } from "@/lib/types";
 
 export const useDocumentTypes = () =>
   useQuery({ queryKey: ["document-types"], queryFn: () => api<DocumentType[]>("/document-types"), staleTime: Infinity });
-export const useLibrary = () => useQuery({ queryKey: ["documents"], queryFn: () => api<CompanyDocument[]>("/documents") });
+export const useLibrary = () =>
+  useQuery({
+    queryKey: ["documents"],
+    queryFn: () => api<CompanyDocument[]>("/documents"),
+    refetchInterval: (q) => (q.state.data?.some((d) => !d.look && d.expiry === "unknown") ? 5000 : false),
+  });
+
+export const pagesText = (pages: number[]) => (pages.length === 1 ? `Page ${pages[0]}` : `Pages ${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}`);
+
+/** What the paper itself says about its expiry. Only a suggestion: a person presses the date. */
+export function FoundDates({ document: d, busy, onUse }: { document: CompanyDocument; busy?: boolean; onUse: (on: string) => void }) {
+  const open = useOpenFile();
+  const { look } = d;
+  if (!look) return <p className="text-xs text-muted-foreground">The app is looking for the expiry date in this paper…</p>;
+  if (look.problem) return <p className="text-xs text-amber-800">{look.problem}</p>;
+  return (
+    <div className="space-y-2 text-xs">
+      {look.found.length > 1 && <p className="text-muted-foreground">This file has several dates. It is only good until the first one, unless you need just one part of it.</p>}
+      {look.found.map((f) => (
+        <div key={f.on ?? "never"} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {f.on && <Button type="button" size="sm" disabled={busy} aria-label={`Use ${formatDate(f.on)} for ${d.title}`} onClick={() => onUse(f.on!)}>Valid until {formatDate(f.on)}</Button>}
+          <span className="min-w-0 flex-1 basis-56 break-words text-muted-foreground">
+            <button type="button" className="text-primary underline" onClick={() => open.mutate({ path: `/documents/${d.id}/link`, page: f.page })}>Page {f.page}</button> says “{f.quote}”.{" "}
+            {f.ocr && <b className="font-medium text-amber-800">Read by OCR, please check.</b>}
+          </span>
+        </div>
+      ))}
+      {look.found.length === 0 && look.unclear.length === 0 && <p className="text-muted-foreground">No expiry date is printed in this paper.</p>}
+      {look.unclear.length > 0 && <p className="text-amber-800">{pagesText(look.unclear)} could not be read well{look.found.length === 0 && ", and no date was found"}. Please look there yourself.</p>}
+    </div>
+  );
+}
 
 export function TypeSelect({ id, name, defaultValue }: { id: string; name: string; defaultValue: string }) {
   const types = useDocumentTypes();
@@ -41,6 +73,7 @@ export function DocumentDialog({ document: d, onClose }: { document: CompanyDocu
   const client = useQueryClient();
   const types = useDocumentTypes(); // saving before this list is here would send no kind
   const [never, setNever] = useState(d.no_expiry);
+  const [until, setUntil] = useState(d.expires_on ?? "");
   const save = useMutation({
     mutationFn: async ({ form, verify }: { form: FormData; verify: boolean }) => {
       const saved = await api<CompanyDocument>(`/documents/${d.id}`, {
@@ -67,7 +100,8 @@ export function DocumentDialog({ document: d, onClose }: { document: CompanyDocu
           </DialogHeader>
           <div className="space-y-1"><Label htmlFor="title">Name</Label><Input id="title" name="title" defaultValue={d.title} required minLength={2} maxLength={200} /></div>
           <div className="space-y-1"><Label htmlFor="doc_type">Kind of document</Label><TypeSelect id="doc_type" name="doc_type" defaultValue={d.doc_type} /></div>
-          <div className="space-y-1"><Label htmlFor="expires_on">Expiry date</Label><Input id="expires_on" name="expires_on" type="date" defaultValue={d.expires_on ?? ""} disabled={never} /></div>
+          <div className="space-y-1"><Label htmlFor="expires_on">Expiry date</Label><Input id="expires_on" name="expires_on" type="date" value={until} onChange={(e) => setUntil(e.target.value)} disabled={never} /></div>
+          {!d.verified_at && !never && <FoundDates document={d} onUse={setUntil} />}
           <label className="flex items-center gap-2"><input type="checkbox" checked={never} onChange={(e) => setNever(e.target.checked)} />Does not expire</label>
           <div className="space-y-1"><Label htmlFor="state">State (for an office proof)</Label><Input id="state" name="state" defaultValue={d.state ?? ""} maxLength={80} placeholder="For example: Gujarat" /></div>
           {save.isError && <ErrorState error={save.error} />}

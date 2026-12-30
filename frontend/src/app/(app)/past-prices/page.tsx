@@ -9,7 +9,7 @@ import { Field, moneyInput, read, readText } from "@/components/field";
 import { FileButton } from "@/components/files";
 import { ImportSummary } from "@/components/import-result";
 import { Pager } from "@/components/pager";
-import { useCan } from "@/components/shell";
+import { useCan } from "@/components/me";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -41,7 +41,7 @@ export default function PastPricesScreen() {
   });
   return (
     <>
-      <PageHeader title="Past Prices" description="Results of finished tenders: your rate and the lowest (L1) rate for one unit, both with GST. They help you set your own rate for similar items. Enter only results GeM has published.">
+      <PageHeader title="Past prices" description="Your rate and the winning (L1) rate of finished bids, for one unit with GST. The app shows them when you price a similar item. Enter only results GeM has published.">
         {can && (
           <>
             <a href="/api/past-prices-template.csv" download className={cn(buttonVariants({ size: "sm", variant: "outline" }))}><FileSpreadsheet aria-hidden />Empty sheet (CSV)</a>
@@ -54,7 +54,7 @@ export default function PastPricesScreen() {
       {load.data && <ImportSummary result={load.data} />}
       <Input className="mb-3 sm:max-w-80" aria-label="Search past prices" placeholder="Search by item, buyer, state or bid number" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
       {prices.isPending ? <Loading /> : prices.isError ? <ErrorState error={prices.error} retry={prices.refetch} /> : prices.data.total === 0 ? (
-        <Empty>{search ? "No result fits this search." : "No past prices yet. Add the results of tenders that are finished."}</Empty>
+        <Empty>{search ? "No result fits this search." : "No past prices yet. Add the results of bids that are finished."}</Empty>
       ) : (
         <>
           <div className="panel overflow-hidden">

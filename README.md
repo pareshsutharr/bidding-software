@@ -2,7 +2,9 @@
 
 An internal app for finding, preparing and tracking bids on GeM. **The app prepares bids. A person always submits on GeM and enters the OTP.** It never asks for a GeM password or OTP.
 
-**Status: finding tenders, documents, the catalogue and rates, submissions and results are complete. Alerts are complete. The server setup and the security check are ready for review.** One button fetches the open bids on GeM for your keywords, through the paid service Apify (see "Fetch bids" below). You can also download bid PDFs from GeM yourself, without a login, and the app reads every page. Lists in CSV or Excel and bids typed by hand work too. Demo bids are invented and marked "Mock". Turn off "Mock bids" in Settings, Bid sources to hide them everywhere; nothing is deleted.
+The app does the routine work: it fetches the bids, reads the PDFs, scores them, finds the matching company papers and puts the PDFs together. People decide: is this bid for us, are these papers right, what is our price.
+
+One button fetches the open bids on GeM for your keywords, through the paid service Apify (see "Fetch bids" below). You can also download bid PDFs from GeM yourself, without a login, and the app reads every page. Lists in CSV or Excel and bids typed by hand work too. Demo bids are invented and marked "Mock". Turn off "Mock bids" in Settings, Fetching bids to hide them everywhere; nothing is deleted.
 
 ## Start it
 
@@ -16,41 +18,46 @@ Open http://localhost:3000. The first start takes a few minutes to build and cre
 
 | Demo login | Can do |
 |---|---|
-| `executive@example.com` | Upload, edit, shortlist, send for approval |
+| `executive@example.com` | Prepare bids: accept, papers, products, price, submission |
 | `manager@example.com` | All of that, plus approve, reject, send back, and see costs and margins |
-| `admin@example.com` | Users and bid sources only |
+| `admin@example.com` | People and settings only |
 
 The password for all of them is `demo-password-123`. If port 3000 is busy, use `WEB_PORT=3100 docker compose up`. If the browser ever shows "HTTP ERROR 431", it holds too many cookies of other projects on `localhost`: open http://127.0.0.1:3000 instead, or delete the site data of `localhost`.
 
-## What works in Phase 1
+## How a bid goes through the app
 
-- Login, three roles (a person can hold several), account lock after repeated failures
-- Upload of bid PDFs, and CSV or XLSX lists, with a clear result for every file and row
-- Bid list with search, filters, sorting, bulk actions and keyboard control
-- The full bid workflow, enforced on the server. A step that cannot be taken yet says why
-- Versions with differences. A material change to an approved bid sends it back for approval
-- Permanent history of every step: who, when and why
-- Mock bid source with scheduled sync, retries and a sync log
+**Home** shows what to do next, the closest deadline first. Every bid shows one next step and one button.
 
-Not built: alerts by WhatsApp, fetching on a schedule, and other connections.
+| Step | The app does | You do |
+|---|---|---|
+| **Find** | Fetches the bids, reads each one, gives it a score and puts bids for your own products first | Press **Accept** or **Not for us** |
+| **1. Check** | Shows the main facts and what does not fit | A manager approves or rejects. When a manager presses Accept, that is the approval |
+| **2. Papers** | Lists every paper the buyer wants, finds the matching ones among yours, and makes the PDFs when all are settled | Look at the papers it found and confirm them with one button. Upload what is missing |
+| **3. Price** | Lists the items the buyer wants and works out the total, for managers also the margin | Say that you supply the items exactly as asked, or choose your product. Enter the price. A manager approves it, or saves and approves in one press |
+| **4. Submit** | Has the PDFs, products and prices ready to copy | Submit on GeM yourself, then record the time, reference and total |
+| **5. Result** | Keeps the questions, ranks and dates, and learns the prices | Enter what GeM shows |
 
-## Finding and scoring tenders
+Every step, with its person, time and reason, is under **History** on the bid, and nobody can change it. Less common things, such as editing, sending back a step or cancelling, are under **More**.
 
-1. **Keywords & Criteria**: add the products you sell. Choose "Contains" or "Exact word", and list words to leave out. An admin enters the company profile and sets how many of the 100 points each rule is worth.
-2. **Tender Inbox**: open tenders. Those with only our products come first, marked "Only our products", then the best score, with the reason each one matched. Accept moves one to My Tenders. Reject needs a reason.
-3. **My Tenders**: a board and a table of accepted tenders. Manager approval is still needed before preparation starts.
-4. **Rejected & Auctions**: rejected tenders, which can go back to the inbox, and reverse auctions (`GEM/2026/R/...`).
-5. **Tender Scoring**: every rule for every tender. "Needs info" means a value is missing. It gives no points, but is not a failed check. "Partly" on Product category means only some of the items are our products: 5 of 20 items earn a quarter of the points, so tenders for our own products come before long mixed lists.
+The rules are enforced on the server: three roles (a person can hold several), account lock after repeated failures, and approval again when a material term changes after approval. Not built: alerts by WhatsApp, and other connections.
 
-Scores are plain rules, not AI. They update within a minute when a tender, keyword or rule changes.
+## Finding and scoring bids
+
+1. **Settings, Keywords**: add the products you sell. Choose "Contains" or "Exact word", and list words to leave out.
+2. **Settings, Company profile and scoring**: what you sell and where you deliver. An admin enters it, and sets how many of the 100 points each rule is worth. The page shows every rule for every bid. "Needs info" means a value is missing. It gives no points, but is not a failed check. "Partly" on Product category means only some of the items are our products: 5 of 20 items earn a quarter of the points, so bids for our own products come before long mixed lists.
+3. **Find bids, New bids**: open bids nobody has decided on. Those with only our products come first, marked "Only our products", then the best score, with the reason each one matched.
+4. **Find bids, Not for us**: bids you said no to, which can be brought back, and reverse auctions (`GEM/2026/R/...`).
+5. **My bids**: every accepted bid, how far it is, and what it needs now. "Submitted and results" has the ones that are with the buyer or finished.
+
+Scores are plain rules, not AI. They update within a minute when a bid, keyword or rule changes.
 
 ### Copied from GeM Tender IQ
 
-`backend/app/tender_iq.py` copies the keywords and tenders of the app used before this one. What to expect:
+`backend/app/tender_iq.py` copies the keywords and bids of the app used before this one. What to expect:
 
-- A tender rejected there is under Rejected & Auctions, with its reason if one was typed. "Back to inbox" works as usual.
-- A tender marked as submitted there is under Submissions & Results. That app kept no GeM reference, price or acknowledgement, so the Submit tab says they are not known. The result can be recorded.
-- Each tender's Activity tab says who decided there, and when. Reports count those steps on those days.
+- A bid rejected there is under Find bids, Not for us, with its reason if one was typed. It can be brought back as usual.
+- A bid marked as submitted there is under My bids, Submitted and results. That app kept no GeM reference, price or acknowledgement, so the Submit step says they are not known. The result can be recorded.
+- The History of each bid says who decided there, and when. Reports count those steps on those days.
 - That app kept closing dates without a time. They are shown as "time not known". Check the time on GeM before relying on one.
 - Its other facts are marked "GeM Tender IQ, not checked here". Reading the bid PDF takes priority over them.
 - A bid that was already here kept its own values and decision. Only its gaps were filled.
@@ -66,7 +73,7 @@ A second copy adds what is new and follows changed values. It never touches a de
 
 ## Fetch bids
 
-Press **Fetch bids** on the Dashboard or in the Tender Inbox, then **Start fetching**. The app goes through all your active keywords, one after the other. For each new bid it saves the details and what the bid document says, and gives it a score. New tenders appear in the inbox while it runs. You can close the window, stop at any time, and start again later.
+Press **Fetch bids** on Home or on Find bids, then **Start fetching**. The app goes through all your active keywords, one after the other. For each new bid it saves the details and what the bid document says, and gives it a score. New bids appear in the list while it runs. You can close the window, stop at any time, and start again later.
 
 GeM closes the connection on programs like ours, so the app does not contact GeM itself. It uses **Apify**, with the tool [automatic/gem-tenders-scraper](https://apify.com/automatic/gem-tenders-scraper). This is an unofficial, paid service of somebody else. **It is not a GeM API**, and it can stop working when GeM changes its site. It reads GeM's public pages through Indian home-internet addresses. GeM's website policy asks for written permission to reproduce its content, so make sure that GeM's agreement covers this.
 
@@ -80,29 +87,29 @@ GeM closes the connection on programs like ours, so the app does not contact GeM
 
 Apify takes $0.005 for each keyword, and $0.004 for each new bid with its document (prices of 28 Dec 2026). 200 new bids cost about $0.85. Apify remembers what each keyword brought before, so a later fetch costs only for new and changed bids.
 
-An admin sets the most that may be spent in a day and in a month under Settings, Bid sources ($1.00 and $5.00 at first). What is left is shared between the active keywords, so that the first one cannot use up everything, and each run gets its part as its maximum. When a limit is reached, fetching stops and says so. The same page shows the last runs with their cost, and has a switch to turn fetching off.
+An admin sets the most that may be spent in a day and in a month under Settings, Fetching bids ($1.00 and $5.00 at first). What is left is shared between the active keywords, so that the first one cannot use up everything, and each run gets its part as its maximum. When a limit is reached, fetching stops and says so. The same page shows the last runs with their cost, and has a switch to turn fetching off.
 
 ### Good to know
 
-- Nothing is fetched until a person presses Start fetching. There is no schedule.
+- Nothing is fetched until a person presses Start fetching. An admin can turn on **Fetch bids every morning at 8:00** under Settings, Fetching bids. It is off at first and keeps to the same limits. If this computer is off at 8:00, it is done when the app runs again that day. It counts as started by the admin who turned it on.
 - A keyword is fetched once in 15 minutes at most, and brings 750 bids at a time at most. The window says when there may be more.
 - If GeM refuses Apify, fetching stops at once, the window says why, and the admins are told. It never tries again by itself.
 - If the internet is gone for a while, the app goes on with the same run later. It never pays twice for one.
-- A bid is saved once, by its number. For a bid that is already here, only blank fields are filled in, and a new closing time is taken over. The bid PDF is trusted more than Apify: if they differ, Details shows both.
+- A bid is saved once, by its number. For a bid that is already here, only blank fields are filled in, and a new closing time is taken over. The bid PDF is trusted more than Apify: if they differ, the Check step shows both.
 - Reverse auctions, and the words that a keyword leaves out, are left out. When you remove a word from "Leave out", the next fetch gets all bids of that keyword again, which costs a little more.
 - A bid is never marked as cancelled because a fetch did not find it.
-- The PDF itself does not come with it. Details has a link to it on GeM.
+- The PDF itself does not come with it. The Check step has a link to it on GeM.
 
 ### By hand, without Apify
 
-On GeM, search the keyword and press the number of each bid you want. Its PDF downloads. Add it under **Uploads**, up to 100 at a time, or let it come in by itself from the Downloads folder (see below). The app then reads the whole PDF.
+On GeM, search the keyword and press the number of each bid you want. Its PDF downloads. Add it under **Find bids, Upload files**, up to 100 at a time, or let it come in by itself from the Downloads folder (see below). The app then reads the whole PDF.
 
 ### The app keeps what it read, not the PDF
 
 When everything in a bid PDF was read without problems, the app removes its own copy about half a minute later. Every detail stays, with its page number and the exact words. The file in your Downloads folder is not touched.
 
 - A PDF stays when a person has to look at it: it could not be read, a main detail is missing, or AI was asked to read it and has not finished.
-- A removed PDF cannot be opened from the app, so check a doubtful value in your own copy or on GeM. To open it in the app or read it with AI, add it again on the tender's Documents tab. Then it stays.
+- A removed PDF cannot be opened from the app, so check a doubtful value in your own copy or on GeM. To open it in the app or read it with AI, add it again on the Check step of the bid. Then it stays.
 - Company papers, letterhead, packages and acknowledgements are never removed.
 - To keep every bid PDF from now on, set `KEEP_BID_PDFS=true` in `.env` and run `docker compose up -d`.
 
@@ -113,19 +120,30 @@ What is read and saved, without AI and at no cost: dates, buyer, quantity, estim
 - Each value shows its page. Main facts also show the exact words, so you can check them.
 - Only blank fields are filled in. If the PDF says something else than the bid here, both are shown.
 - The same PDF is read once. A PDF of another bid is refused on a bid's own page.
-- When the buyer added terms in a separate file, Details says so and links to it on GeM. Download it and add it on the Documents tab. "Read with AI" can read it.
+- When the buyer added terms in a separate file, the Check step says so and links to it on GeM. Download it and add it there. "Read with AI" can read it.
 - Email addresses in the text are left out.
-- A scan (a picture of a page) or a PDF that GeM did not make is filed, but not read. The Uploads page says so. Use "Read with AI", or type the details in. A scan without a readable bid number asks for it.
-- "Also read each PDF with AI" is off. It costs about $0.10 for a short bid and can find special conditions in the text of the terms. It adds to what was read and never replaces it. When today's limit (`AI_READS_PER_DAY`) is used up, the Uploads page says which PDFs AI did not read.
+- A PDF with text that GeM did not make is filed, but not read. The Upload files page says so. Use "Read with AI", or type the details in.
+- Scanned pages (pictures of a page) are read by OCR, see below. A scan always asks you to check its bid number.
+- "Also read each PDF with AI" is off. It costs about $0.10 for a short bid and can find special conditions in the text of the terms. It adds to what was read and never replaces it. When today's limit (`AI_READS_PER_DAY`) is used up, the Upload files page says which PDFs AI did not read.
 
 The reader was checked by hand on two real bids for goods. A bid for services has a different layout, which has not been tried yet. If the app does not recognise the layout, it says so and takes no values from the file.
+
+### Scans and OCR
+
+Tesseract, a free program inside the worker, turns pictures of pages into words. It reads English and Hindi, takes a few seconds for a page, costs nothing and sends nothing out. The page itself always stays the proof: OCR can misread words and numbers, so nothing it finds is used before a person says yes.
+
+- **Our papers:** the app looks for the expiry date in every paper, by OCR where a page is a scan. The Documents page shows the date, the page and the words around it, and you press "Valid until …" if it is right. Where no date is printed, it says so. "Answer for all" lists those papers, so you can say which of them do not expire.
+- **Files from buyers:** the words of scanned pages are shown on the Check step under the bid's PDF. A value found behind one of GeM's own labels, such as EMD, is marked "Read by OCR, please check" and has a button to use it. Lines such as "Seat width: 450 mm" are offered on the Price step as specifications, for you to correct first.
+- A page that OCR could not read well is marked. A file is tried three times and then says that it could not be read.
+- A bid PDF with scanned pages is kept, so the page can be compared with the words.
+- OCR reads print. It cannot read handwriting or stamps reliably.
 
 ### PDFs from the Downloads folder
 
 This works on the computer you browse on.
 
 1. Add `compose.downloads.yaml` to `COMPOSE_FILE` in `.env`, for example `COMPOSE_FILE=compose.yaml:compose.downloads.yaml`, and run `docker compose up -d`. If the Mac asks whether Docker may read the Downloads folder, allow it.
-2. Open **Uploads** and turn on **Watch the Downloads folder**. The PDFs come in under the name of the person who turned it on.
+2. Open **Find bids, Upload files** and turn on **Also take bid PDFs from the Downloads folder of this computer**. The PDFs come in under the name of the person who turned it on.
 
 - A new PDF comes in within seconds, also when the app is not open in the browser. PDFs that were already there come in too. The app opens only files named `GeM-Bidding-<number>.pdf`.
 - The folder is connected for reading only. Files are copied, never moved, changed or deleted.
@@ -133,13 +151,13 @@ This works on the computer you browse on.
 - It works while Docker and the app are running on this computer. Do not use it on a server.
 - Another folder: set `GEM_DOWNLOADS_DIR` in `.env`.
 
-## Documents and packages
+## Papers
 
-1. **Documents**: add your company papers once. Enter each expiry date and verify it. A new version keeps the old file, and must be verified again.
-2. **Read a bid PDF**: add the PDF on a tender's Documents tab. A bid PDF from GeM is read in full at once, at no cost (see "What is read"). For a scan or the buyer's own file, press "Read with AI". From AI, only values whose words were found in the PDF fill blank fields. Anything else is shown for you to check, and is not used.
-3. **Requirements**: every paper the buyer asks for, with the library document that seems to fit. The list comes with "Fetch bids", so it is there before the PDF is; reading the PDF adds the page of each one. A paper named after the bid's own product comes first, so name them like "Past Performance - Towel". A person confirms each one. A paper must be valid until the bid closes.
-4. **Letter for added terms (ATC)**: a draft on your letterhead (Settings, Letterhead). It is never signed by the app. Print, sign and upload it.
-5. **Submission Package**: one PDF for each section, and a ZIP. It is blocked until every compulsory paper is settled, and is marked out of date when anything changes.
+1. **Documents, Our papers**: add your company papers once, many at a time. The app suggests the kind from the file name. Enter each expiry date and say that you checked it. A new copy keeps the old file, and must be checked again.
+2. **The Papers step of a bid**: every paper the buyer asks for, with the one of yours that seems to fit. The list comes with "Fetch bids", so it is there before the PDF is; reading the PDF adds the page of each one. A paper named after the bid's own product comes first, so name them like "Past Performance - Towel". A person confirms them, all at once or one by one. A paper must be valid until the bid closes.
+3. **Letter for the buyer's added terms (ATC)**: a draft on your letterhead (Settings, Letterhead). It is never signed by the app. Print, sign and upload it.
+4. **The finished PDFs**: when the last paper is settled, the app makes one PDF for each section, and a ZIP. When a paper changes later, they are marked out of date.
+5. **Documents, Missing papers**: everything that is still missing, for all bids together.
 
 ### Setting up the AI reader
 
@@ -147,34 +165,34 @@ This is optional. Bid PDFs from GeM are read without it.
 
 Put `ANTHROPIC_API_KEY` in `.env` and restart. Settings, AI reader shows the model, today's use and the month's cost.
 
-- A reading starts only when a person asks: with "Read with AI" on a tender, or by ticking "Also read each PDF with AI" on the Uploads page. A short bid costs about $0.10 with Claude Opus 5.6. `AI_READS_PER_DAY` sets the limit.
+- A reading starts only when a person asks: with "Read with AI" on a bid, or by ticking "Also read each PDF with AI" on the Upload files page. From AI, only values whose words were found in the PDF fill blank fields. Anything else is shown for you to check, and is not used. A short bid costs about $0.10 with Claude Opus 5.6. `AI_READS_PER_DAY` sets the limit.
 - The bid PDF is sent to Anthropic, which keeps it for 30 days for this model. Company papers are never sent.
 - If Claude Opus 5.6 declines a document, Anthropic may answer with another Claude model. The model that answered is recorded.
 - `LLM_PROVIDER=mock` uses an invented reader for tests. It is refused when `ENVIRONMENT=production`.
 
-## Catalogue and rates
+## Products and prices
 
-1. **Catalogue**: import your products from CSV or Excel ("Empty sheet" gives the headings), or add them one by one. A column with any other heading is read as a specification. One that looks like a price is refused, because everyone can see specifications. Rows are matched by code. Only a manager's file can set purchase prices.
-2. **Catalogue tab of a tender**: take the items from the PDF, choose your product for each, and check the comparison line by line. When the app is not sure it says "Not known", never "Meets". A difference needs a note and stays visible on the Rate tab. Then press "Catalogue match complete".
-3. **Rate tab**: propose a rate for one unit of each item, with GST. Past L1 rates give a range only when there are at least 5 for similar items, in 1/4 to 4 times the quantity, from the last 3 years.
-4. **Costs and limits** (managers only, on the Rate tab): costs of one unit without GST, the lowest and highest rate, and the margin. An empty cost is never counted as zero: the page lists what is missing.
-5. **Approval**: managers only. A rate outside the limits needs a reason, which only managers can see. Approval moves the bid to Ready to submit. If a product or item changes, the rates must be proposed again.
+1. **Products & prices, Products**: optional, but it saves typing. Import your products from CSV or Excel ("Empty sheet" gives the headings), or add them one by one. A column with any other heading is read as a specification. One that looks like a price is refused, because everyone can see specifications. Rows are matched by code. Only a manager's file can set purchase prices.
+2. **The items of a bid**, on its Price step: they come by themselves, from the bid PDF or else from what Fetch bids brought. Fetch bids has no specifications, so the page links to the PDF on GeM. When you add the PDF later, its list takes the place of the fetched one, unless somebody already worked on it. If you supply them exactly as the buyer asks, one press confirms them all. If you offer something different, choose your product and check the comparison line by line. When the app is not sure it says "Not known", never "Meets". A difference needs a note and stays visible.
+3. **Our price**: for one unit of each item, with GST. Past L1 rates give a range only when there are at least 5 for similar items, in 1/4 to 4 times the quantity, from the last 3 years.
+4. **Our costs** (managers only): costs of one unit without GST, the lowest and highest rate, and the margin. They are optional. An empty cost is never counted as zero: the page lists what is missing.
+5. **Approval**: managers only. A rate outside the limits needs a reason, which only managers can see. Approval moves the bid to Ready to submit. If a product or item changes, the price must be entered again.
 6. **Reverse auction sheet**: each step down to the lowest rate, with its margin. It is for reading only. The app never bids.
 
-A manager must first fill in Rates, Company charges. There are no preset values. Check GeM's current charges yourself.
+For the margin, a manager must first fill in Products & prices, Company charges. There are no preset values. Check GeM's current charges yourself.
 
 How the margin is worked out, for the whole bid: rates without GST, less cost of items, overhead (% of items), finance (EMD and ePBG, for the days they are held, at the yearly rate) and the GeM charge (% of the total with GST, after the free limit and up to the maximum).
 
 ## Submission and results
 
-1. **Submit tab**: a checklist, the PDFs to upload, the products and approved rates, and the closing time. You submit on GeM yourself. Then record the time, GeM's reference and the total shown there, and upload the acknowledgement. A total that is not the approved one needs a note, and managers are told.
-2. **After the deadline**: a bid that was submitted in time but recorded late shows as Missed. Open its Submit tab and record it. A time after the closing time is refused, so correct the closing time first if GeM extended the bid.
-3. **Results tab**: questions from the buyer with their deadlines, the technical result, the bidders with prices and ranks, then won or lost. A person always chooses the result. The app only warns when it does not fit the ranks, because the bid's own terms can decide otherwise.
+1. **The Submit step**: a checklist, the PDFs to upload, the products and approved prices, and the closing time. You submit on GeM yourself. Then record the time, GeM's reference and the total shown there, and upload the acknowledgement. A total that is not the approved one needs a note, and managers are told.
+2. **After the deadline**: a bid that was submitted in time but recorded late shows as Missed. Open its Submit step and record it. A time after the closing time is refused, so correct the closing time first if GeM extended the bid.
+3. **The Result step**: questions from the buyer with their deadlines, the technical result, the bidders with prices and ranks, then won or lost. A person always chooses the result. The app only warns when it does not fit the ranks, because the bid's own terms can decide otherwise.
 4. **Corrections**: anyone who works on bids can correct a submission record, with a reason. Only a manager can undo a submission or a result. The history keeps the old values.
-5. **Submissions & Results**: all bids that are ready, waiting for a result or finished. The Dashboard lists what is due in the next 7 days.
+5. **My bids, Submitted and results**: all bids that are ready, waiting for a result or finished. Home lists what is due in the next 7 days.
 6. **Reports**: from found to won, win rate by category and buyer, why bids were lost or disqualified, average gap to L1, and workload. A win rate needs at least 5 results.
 
-A finished bid also goes into Past Prices, but only with rates that are certain. For one item, that is the total divided by the quantity. For several items only our own rates are saved, and only if our final total is the approved total. Mock bids are never added.
+A finished bid also goes into Past prices, but only with rates that are certain. For one item, that is the total divided by the quantity. For several items only our own rates are saved, and only if our final total is the approved total. Mock bids are never added.
 
 ## Alerts
 
@@ -182,8 +200,8 @@ Every alert is shown under the bell. If email is set up, it is also sent to the 
 
 | Alert | Who gets it |
 |---|---|
-| New tender with a high score. Many found together are one alert | Everyone who prepares bids |
-| A go decision or a rate waits for approval | Managers |
+| New bid with a high score. Many found together are one alert | Everyone who prepares bids |
+| A bid or a price waits for approval | Managers |
 | A bid closes in 72, 24 or 6 hours, or was missed | Its owner, and managers if it waits for approval. Everyone who prepares bids if it has no owner |
 | A bid changed | Its owner, and managers if it needs approval again |
 | The buyer asked a question, and 72, 24 and 6 hours before the answer is due, and when it is late | The owner and managers |
@@ -193,15 +211,15 @@ Every alert is shown under the bell. If email is set up, it is also sent to the 
 | The right password was entered with wrong phone codes | That person and the admins |
 | A recovery code was used, or an admin changed someone's password or phone code | That person |
 
-Nobody is told about a step they took themselves. Each person turns emails on or off by kind under their name, My alerts. Alerts that wait together go out as one email. No alert contains a cost, margin or limit. Mock tenders and demo logins (`@example.com`) are never emailed.
+Nobody is told about a step they took themselves. Each person turns emails on or off by kind under Settings, My alerts. Alerts that wait together go out as one email. No alert contains a cost, margin or limit. Mock bids and demo logins (`@example.com`) are never emailed.
 
 ### Setting up email
 
 1. Get the outgoing mail (SMTP) details from your email provider. Many need an "app password" instead of your normal one.
 2. Fill in `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `EMAIL_FROM` in `.env`. Set `APP_URL` to the address people open the app at, because the links in emails use it.
-3. Run `docker compose up -d`, then use Settings, Alerts, "Send me a test email".
+3. Run `docker compose up -d`, then use Settings, Email, "Send me a test email".
 
-An email that fails is tried 5 times. After that, Settings, Alerts shows who did not get it and why. If the worker stops in the middle of sending, an email can arrive twice.
+An email that fails is tried 5 times. After that, Settings, Email shows who did not get it and why. If the worker stops in the middle of sending, an email can arrive twice.
 
 To add WhatsApp or another way, write a class like `EmailChannel` in `backend/app/channels.py` and add it to `CHANNELS`. The My alerts page then shows it by itself.
 
@@ -209,9 +227,9 @@ To add WhatsApp or another way, write a class like `EmailChannel` in `backend/ap
 
 A second step after the password: a 6-digit code from an authenticator app such as Google Authenticator or Microsoft Authenticator. It is free and needs no SMS. It protects this app only and is **not** the OTP from GeM.
 
-- **Turn it on:** your name at the top right, Phone code. Scan the QR code, enter the first code, and save the 8 recovery codes.
-- **Make it a must:** Settings, Users, "Who must use a phone code at login". The admin's own must be on first.
-- **Lost the phone:** log in with a recovery code, or ask an admin to turn it off under Settings, Users, Edit. For the only admin, see [docs/server-setup.md](docs/server-setup.md).
+- **Turn it on:** Settings, Phone code. Scan the QR code, enter the first code, and save the 8 recovery codes.
+- **Make it a must:** Settings, People, "Who must use a phone code at login". The admin's own must be on first.
+- **Lost the phone:** log in with a recovery code, or ask an admin to turn it off under Settings, People, Edit. For the only admin, see [docs/server-setup.md](docs/server-setup.md).
 
 The codes depend on the time, so phone and server must both have the right one.
 
@@ -244,6 +262,7 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 | Look here | For |
 |---|---|
 | `backend/app/workflow.py` | Every status, allowed move, permission and blocking rule |
+| `backend/app/flow.py` | What each bid needs next, the one-press Accept, and what the app does by itself |
 | `backend/app/permissions.py` | What each role can do |
 | `backend/app/bids.py` | Creating bids, versions, and what counts as a material change |
 | `backend/app/sources/` | The `BidSource` interface and its adapters |
@@ -269,7 +288,7 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 
 ## Develop and test
 
-Needs Python 3.12, Node 24 and PostgreSQL 16, with an empty database for tests.
+Needs Python 3.12, Node 24 and PostgreSQL 16, with an empty database for tests. With Tesseract installed (`tesseract` with the languages `eng` and `hin`), three more tests read real pictures, and the worker can read scans. Without it those tests are skipped.
 
 ```bash
 cd backend
@@ -284,7 +303,7 @@ npm ci
 npm test && npm run lint && npm run typecheck
 ```
 
-With the app running on demo data and `LLM_PROVIDER=mock`:
+`frontend/e2e/app.ts` holds what the browser tests share. With the app running on demo data and `LLM_PROVIDER=mock`:
 
 ```bash
 cd frontend && npm run e2e                                     # browser tests, uses Google Chrome

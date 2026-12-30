@@ -76,7 +76,7 @@ def test_the_screen_shows_what_to_submit(approved, staff):  # noqa: F811
     assert body["blocked"] is None and body["record"] is None and body["total"] == "11800.00"
     assert (body["products"][0]["rate"], body["products"][0]["amount"]) == ("1180.00", "11800.00")
     failed = [c["label"] for c in body["checks"] if not c["ok"]]
-    assert "There is no submission package" in failed and "The rate is approved" not in failed
+    assert "The papers are not put together yet" in failed and "The price is approved" not in failed
 
 
 def test_a_submission_is_recorded_with_its_facts(approved, staff, db):  # noqa: F811
@@ -84,7 +84,7 @@ def test_a_submission_is_recorded_with_its_facts(approved, staff, db):  # noqa: 
     assert response.status_code == 201, response.text
     saved = response.json()["record"]
     assert (saved["reference"], saved["total"], saved["rate_version"]) == ("ACK-1", "11800.00", 1)
-    assert "There is no submission package" in saved["not_ready"]
+    assert "The papers are not put together yet" in saved["not_ready"]
     assert status(db, approved) == "SUBMITTED"
     assert db.get(Bid, approved.id).submission_recorded_at
     actions = db.scalars(select(AuditEvent.action).where(AuditEvent.bid_id == approved.id)).all()
@@ -168,7 +168,7 @@ def test_moves_that_need_facts_cannot_be_made_without_them(boss, make_bid):  # n
         if rule.form:
             source = next(iter(rule.moves))
             response = step(boss, make_bid(source), action, source)
-            assert response.status_code == 409 and "tab" in response.json()["detail"], action
+            assert response.status_code == 409 and "step for it" in response.json()["detail"], action
 
 
 # --- results ----------------------------------------------------------------------------------------

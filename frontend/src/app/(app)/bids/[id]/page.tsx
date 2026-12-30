@@ -1,257 +1,180 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Pencil } from "lucide-react";
-import Link from "next/link";
+import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, History as HistoryIcon, MoreHorizontal, Pencil } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Chip, Deadline, Empty, ErrorState, FactGrid, Known, Loading, MockBadge, Section, selectClass, StatusBadge } from "@/components/common";
+import { Chip, Deadline, ErrorState, Loading, MockBadge, StatusBadge } from "@/components/common";
+import { NotForUs, STEPS } from "@/components/flow";
+import { useCan } from "@/components/me";
+import { BackLink, isFound } from "@/components/nav";
 import { ReasonDialog } from "@/components/reason-dialog";
-import { MatchReasons, ScoreRing } from "@/components/score";
-import { useCan } from "@/components/shell";
-import { Timeline } from "@/components/timeline";
+import { OursBadge, ScoreRing } from "@/components/score";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { api, errorText } from "@/lib/api";
-import { formatBidDate, formatBidType, formatChange, formatDateTime, formatMoney, formatNumber, formatStatus } from "@/lib/format";
-import type { AuditEvent, BidAction, BidDetail, Person } from "@/lib/types";
+import { formatStatus } from "@/lib/format";
+import type { BidAction, BidDetail, Flow, Step, StepKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ScoreTable } from "../../scoring/score-table";
-import { CatalogueTab } from "./catalogue-tab";
-import { DetailsTab } from "./details-tab";
+import { CheckStep } from "./check-step";
 import { EditDialog } from "./edit-dialog";
-import { PackageTab } from "./package-tab";
-import { DocumentsTab, useFinishedReads } from "./reader";
-import { RateTab } from "./rate-tab";
-import { RequirementsTab, useRequirements } from "./requirements-tab";
+import { HistoryStep } from "./history-step";
+import { NextCard } from "./next-card";
+import { PapersStep } from "./papers-step";
+import { PriceStep } from "./price-step";
+import { useFinishedReads } from "./reader";
 import { ResultsTab } from "./results-tab";
 import { SubmitTab } from "./submit-tab";
 
-const NEGATIVE = new Set(["exclude", "reject", "send_back", "cancel", "withdraw_submission", "correct_result", "reinstate"]);
-const TABS = ["details", "scoring", "documents", "requirements", "package", "catalogue", "rate", "submit", "results", "versions", "activity"];
-const FORMS: Record<string, string> = { submit: "Record the submission", results: "Record the result" };
-/** The list this tender is on now. */
-function listOf(status: string): [string, string] {
-  if (status === "NEW") return ["/inbox", "Back to inbox"];
-  if (["FILTERED_OUT", "REJECTED"].includes(status)) return ["/rejected", "Back to rejected"];
-  return status === "CANCELLED" ? ["/bids?closing=all", "Back to the list"] : ["/my-tenders", "Back to the board"];
-}
-const NO_DIALOG = new Set(["shortlist", "restore"]);
-const LONG_TITLE = 120; // about two lines. Some buyers put 40 items in it
+type Place = StepKey | "history";
+/** What an address can ask for: a step, and a part of it. Links in old emails use the names of the former tabs. */
+const PLACES: Record<string, [Place, string?]> = {
+  check: ["check"], overview: ["check"], details: ["check", "details"], scoring: ["check", "score"], documents: ["check", "pdf"],
+  papers: ["papers"], requirements: ["papers"], package: ["papers", "package"],
+  price: ["price"], catalogue: ["price", "products"], rate: ["price", "rate"],
+  submit: ["submit"],
+  result: ["result"], results: ["result"],
+  history: ["history"], versions: ["history"], activity: ["history", "activity"],
+};
+/** Moves that are not the next step. They are needed now and then, so they sit in the menu. */
+const RARE = ["exclude", "reject", "send_back", "start_technical", "correct_result", "reinstate", "withdraw_submission", "cancel"];
 
 export default function BidPage() {
   const { id } = useParams<{ id: string }>();
-  const client = useQueryClient();
-  const can = useCan();
-  const asked = useSearchParams().get("tab") ?? "";
-  const [tab, setTab] = useState(TABS.includes(asked) ? asked : "overview");
-  const requirements = useRequirements(id);
-  const [wholeTitle, setWholeTitle] = useState(false);
-  const open = requirements.data?.filter((r) => r.status !== "available" && r.status !== "not_needed").length ?? 0;
-  useFinishedReads(id);
-  const [asking, setAsking] = useState<BidAction | null>(null);
-  const [editing, setEditing] = useState(false);
   const bid = useQuery({ queryKey: ["bid", id], queryFn: () => api<BidDetail>(`/bids/${id}`) });
-  const people = useQuery({ queryKey: ["people"], queryFn: () => api<Person[]>("/people"), staleTime: 300_000 });
+  const flow = useQuery({ queryKey: ["flow", id], queryFn: () => api<Flow>(`/bids/${id}/flow`), refetchInterval: (q) => (q.state.data?.next?.waiting === "app" || q.state.data?.next?.action === "papers" ? 5000 : 20_000) });
+  useFollow(flow.data);
+  useFinishedReads(id);
+  if (bid.isError) return <ErrorState error={bid.error} retry={bid.refetch} />;
+  if (flow.isError) return <ErrorState error={flow.error} retry={flow.refetch} />;
+  if (bid.isPending || flow.isPending) return <Loading />;
+  return <Bid key={id} bid={bid.data} flow={flow.data} />;
+}
 
-  // On a phone the open tab can lie outside the row of tabs.
-  const bar = useRef<HTMLDivElement>(null);
-  const loaded = bid.isSuccess;
+/** The app itself and other people also work on a bid. When its steps change, the rest of the page follows without a reload. */
+function useFollow(flow: Flow | undefined) {
+  const client = useQueryClient();
+  const seen = useRef(flow);
   useEffect(() => {
-    const row = bar.current;
-    const open = row?.querySelector("[aria-selected=true]")?.getBoundingClientRect();
-    if (row && open) row.scrollLeft += open.left - row.getBoundingClientRect().left - (row.clientWidth - open.width) / 2;
-  }, [tab, loaded]);
+    if (seen.current && flow !== seen.current) client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "flow" }, { cancelRefetch: false });
+    seen.current = flow;
+  }, [client, flow]);
+}
 
+function Bid({ bid: b, flow }: { bid: BidDetail; flow: Flow }) {
+  const id = String(b.id);
+  const client = useQueryClient();
+  const asked = useSearchParams().get("tab") ?? "";
+  // Without a wish in the address: where the work is. It stays there when the work moves on.
+  const [start] = useState(() => flow.next?.tab ?? flow.steps.findLast((s) => s.state === "now" || s.state === "wait")?.key ?? (flow.steps.every((s) => s.state === "done") ? "result" : "check"));
+  const [place, part] = PLACES[asked] ?? PLACES[start] ?? PLACES.check;
+  const go = (to: string) => {
+    if (to === asked) document.getElementById(`part-${PLACES[to]?.[1] ?? "step"}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    else window.history.replaceState(null, "", `?tab=${to}`);
+  };
+  useShown(asked ? part : undefined, asked);
   const saved = (data: BidDetail) => {
     client.setQueryData(["bid", id], data);
-    client.invalidateQueries(); // a move also changes the package, catalogue and rate tabs
+    client.invalidateQueries(); // a move also changes the papers, products and price
   };
+  const steps = Object.fromEntries(flow.steps.map((s) => [s.key, s])) as Record<StepKey, Step>;
+
+  return (
+    <div className="space-y-5">
+      <Header bid={b} onSaved={saved} onHistory={() => go("history")} />
+      <NextCard bid={b} flow={flow} go={go} />
+      <Tabs value={place} onValueChange={(value) => go(String(value))} className="gap-5">
+        <TabsPrimitive.List id="part-step" aria-label="Steps of this bid" className="panel grid scroll-mt-20 grid-cols-6 p-1 sm:grid-cols-[repeat(5,minmax(0,1fr))_auto]">
+          {(Object.keys(STEPS) as StepKey[]).map((key, i) => <StepTab key={key} number={i + 1} step={steps[key]} />)}
+          <TabsPrimitive.Tab value="history" className={cn(tab, "sm:border-l sm:px-4")}><span className="grid size-7 place-items-center rounded-full bg-muted text-muted-foreground"><HistoryIcon aria-hidden className="size-4" /></span><span className="text-[11px] font-medium sm:text-sm">History</span></TabsPrimitive.Tab>
+        </TabsPrimitive.List>
+        <TabsContent value="check"><CheckStep bid={b} onSaved={saved} /></TabsContent>
+        <TabsContent value="papers"><PapersStep id={id} go={go} /></TabsContent>
+        <TabsContent value="price"><PriceStep bid={b} go={go} /></TabsContent>
+        <TabsContent value="submit"><SubmitTab bid={b} openTab={go} /></TabsContent>
+        <TabsContent value="result"><ResultsTab bid={b} /></TabsContent>
+        <TabsContent value="history"><HistoryStep bid={b} /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+/** Brings the part that was asked for into view, once everything above it has loaded. */
+function useShown(part: string | undefined, asked: string) {
+  const loading = useIsFetching() > 0;
+  const done = useRef("");
+  useEffect(() => {
+    if (!part) done.current = "";
+    if (!part || loading || done.current === asked) return;
+    done.current = asked;
+    document.getElementById(`part-${part}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [part, loading, asked]);
+}
+
+const tab = "group/step flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-center text-muted-foreground outline-none transition-colors hover:bg-muted/70 focus-visible:ring-3 focus-visible:ring-ring/50 data-active:bg-accent data-active:text-primary sm:flex-row sm:gap-2.5 sm:px-3 sm:text-left";
+const DOTS: Record<Step["state"], string> = { done: "bg-green-600 text-white", now: "bg-primary text-white", wait: "bg-amber-100 text-amber-900", later: "bg-slate-100 text-slate-600 group-data-active/step:bg-white" };
+
+function StepTab({ number, step: s }: { number: number; step: Step }) {
+  return (
+    <TabsPrimitive.Tab value={s.key} className={tab}>
+      <span aria-hidden className={cn("grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold", DOTS[s.state])}>{s.state === "done" ? <Check className="size-4" /> : number}</span>
+      <span className="min-w-0">
+        <span className="block text-[11px] font-medium text-foreground group-data-active/step:text-primary sm:text-sm">{STEPS[s.key]}</span>
+        {s.note && <span className="hidden truncate text-xs text-muted-foreground lg:block">{s.note}</span>}
+      </span>
+    </TabsPrimitive.Tab>
+  );
+}
+
+const LONG_TITLE = 120; // about two lines. Some buyers put 40 items in it
+
+function Header({ bid: b, onSaved, onHistory }: { bid: BidDetail; onSaved: (bid: BidDetail) => void; onHistory: () => void }) {
+  const client = useQueryClient();
+  const can = useCan();
+  const [wholeTitle, setWholeTitle] = useState(false);
+  const [asking, setAsking] = useState<BidAction | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [declining, setDeclining] = useState(false);
   const move = useMutation({
-    mutationFn: ({ action, reason }: { action: string; reason?: string }) =>
-      api<BidDetail>(`/bids/${id}/transition`, { method: "POST", body: { action, reason, from_status: bid.data!.status } }),
+    mutationFn: ({ action, reason }: { action: string; reason?: string }) => api<BidDetail>(`/bids/${b.id}/transition`, { method: "POST", body: { action, reason, from_status: b.status } }),
     onSuccess: (data) => {
-      saved(data);
+      onSaved(data);
       setAsking(null);
-      toast.success(`Bid is now: ${formatStatus(data.status)}`);
+      toast.success(`This bid is now: ${formatStatus(data.status)}`);
     },
     onError: (e) => {
-      client.invalidateQueries({ queryKey: ["bid", id] });
+      client.invalidateQueries({ queryKey: ["bid", String(b.id)] });
       if (!asking) toast.error(errorText(e));
     },
   });
-  const set = useMutation({
-    mutationFn: ({ field, body }: { field: "owner" | "priority"; body: unknown }) => api<BidDetail>(`/bids/${id}/${field}`, { method: "PUT", body }),
-    onSuccess: saved,
-    onError: (e) => toast.error(errorText(e)),
-  });
-  if (bid.isPending) return <Loading />;
-  if (bid.isError) return <ErrorState error={bid.error} retry={bid.refetch} />;
-  const b = bid.data;
-  const moves = b.actions.filter((a) => !a.form);
-  const forms = [...new Set(b.actions.flatMap((a) => a.form ?? []))]; // recorded on a tab, with their facts
-  const blocked = [...new Set(moves.filter((a) => a.blocked_reason).map((a) => a.blocked_reason))];
-  const [list, back] = listOf(b.status);
-  const asked_for = requirements.data?.length ?? 0;
-  const facts: [string, string | null][] = [
-    ["Category", b.category],
-    ["Bid type", formatBidType(b.bid_type)],
-    ["Quantity", formatNumber(b.quantity)],
-    ["Estimated value", formatMoney(b.estimated_value)],
-    ["EMD", formatMoney(b.emd_amount)],
-    ["Reverse auction", b.reverse_auction === null ? null : b.reverse_auction ? "Yes" : "No"],
-    ["Ministry", b.ministry],
-    ["Department", b.department],
-    ["Organisation", b.organisation],
-    ["Place", [b.city, b.state].filter(Boolean).join(", ") || null],
-    ["Published", formatBidDate(b.published_at)],
-    ["Closing time", formatBidDate(b.closes_at)],
-  ];
-
+  const moves = RARE.flatMap((key) => b.actions.find((a) => a.action === key && !a.blocked_reason) ?? []);
   return (
-    <div className="space-y-4">
-      <header className="space-y-2.5">
-        <Link href={list} className="inline-flex items-center gap-1 rounded text-[0.8125rem] text-muted-foreground hover:text-foreground"><ArrowLeft aria-hidden className="size-4" />{back}</Link>
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
-          <div className="min-w-0 flex-1 basis-80">
-            <p className="flex flex-wrap items-center gap-2 text-muted-foreground"><StatusBadge status={b.status} />{b.priority && <Chip tone={b.priority === "high" ? "red" : b.priority === "medium" ? "amber" : "slate"} className="capitalize">{b.priority} priority</Chip>}<span className="tabular-nums">{b.bid_number}</span>{b.is_mock && <MockBadge />}</p>
-            <h1 className={cn("mt-2 text-xl font-semibold tracking-tight break-words sm:text-[1.375rem]", !wholeTitle && "line-clamp-2")}>{b.title ?? "Item not known"}</h1>
-            {(b.title?.length ?? 0) > LONG_TITLE && <button type="button" className="text-xs text-primary underline" aria-expanded={wholeTitle} onClick={() => setWholeTitle(!wholeTitle)}>{wholeTitle ? "Show less" : "Show the whole title"}</button>}
-            <p className="mt-1 text-muted-foreground">{[b.organisation ?? b.ministry ?? "Buyer not known", b.city, b.state].filter(Boolean).join(" · ")}</p>
-          </div>
-          <div className="panel flex divide-x">
-            <div className="flex items-center gap-3 px-4 py-3">
-              <ScoreRing total={b.score_total} level={b.score_level} />
-              <span><span className="block text-xs text-muted-foreground">Score</span><span className="font-medium capitalize">{b.score_level ?? "Not yet"}</span></span>
-            </div>
-            <div className="px-4 py-3"><span className="block text-xs text-muted-foreground">Closing</span><Deadline at={b.closes_at} /></div>
-          </div>
+    <header>
+      {isFound(b.status) ? <BackLink href={b.status === "NEW" ? "/inbox" : b.status === "CANCELLED" ? "/bids?closing=all" : "/rejected"}>{b.status === "NEW" ? "New bids" : b.status === "CANCELLED" ? "All bids" : "Not for us"}</BackLink> : <BackLink href="/my-tenders">My bids</BackLink>}
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
+        <div className="min-w-0 flex-1 basis-80">
+          <p className="flex flex-wrap items-center gap-2 text-muted-foreground"><StatusBadge status={b.status} />{b.priority && <Chip tone={b.priority === "high" ? "red" : b.priority === "medium" ? "amber" : "slate"} className="capitalize">{b.priority} priority</Chip>}<OursBadge show={b.only_our_products} /><span className="tabular-nums">{b.bid_number}</span>{b.is_mock && <MockBadge />}</p>
+          <h1 className={cn("mt-2 text-xl font-semibold tracking-tight break-words sm:text-2xl", !wholeTitle && "line-clamp-2")}>{b.title ?? "Item not known"}</h1>
+          {(b.title?.length ?? 0) > LONG_TITLE && <button type="button" className="text-xs text-primary underline" aria-expanded={wholeTitle} onClick={() => setWholeTitle(!wholeTitle)}>{wholeTitle ? "Show less" : "Show the whole title"}</button>}
+          <p className="mt-1 text-muted-foreground">{[b.organisation ?? b.ministry ?? "Buyer not known", b.city, b.state].filter(Boolean).join(" · ")}</p>
         </div>
-      </header>
-
-      {b.changed_since_approval && (
-        <p role="status" className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-900">
-          An important term changed after this bid was sent for approval. See Versions for the differences.
-        </p>
-      )}
-
-      <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
-          {forms.map((form) => <Button key={form} onClick={() => setTab(form)}>{FORMS[form]}</Button>)}
-          {moves.map((a) => (
-            <Button
-              key={a.action}
-              variant={NEGATIVE.has(a.action) ? "outline" : "default"}
-              disabled={!!a.blocked_reason || move.isPending}
-              onClick={() => {
-                move.reset();
-                if (NO_DIALOG.has(a.action)) move.mutate({ action: a.action });
-                else setAsking(a);
-              }}
-            >
-              {a.label}
-            </Button>
-          ))}
-          {can("work_bids") && <Button variant="outline" onClick={() => setEditing(true)}><Pencil aria-hidden />Edit details</Button>}
+        <div className="flex items-center gap-4 max-sm:w-full">
+          <ScoreRing total={b.score_total} level={b.score_level} />
+          <div className="max-sm:flex-1"><span className="block text-xs text-muted-foreground">Closing</span><Deadline at={b.closes_at} /></div>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" aria-label="More actions" />}><MoreHorizontal aria-hidden />More</DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-60">
+              {can("work_bids") && <DropdownMenuItem onClick={() => setEditing(true)}><Pencil />Edit details</DropdownMenuItem>}
+              <DropdownMenuItem onClick={onHistory}><HistoryIcon />History</DropdownMenuItem>
+              {moves.length > 0 && <div role="separator" className="my-1 border-t" />}
+              {moves.map((a) => <DropdownMenuItem key={a.action} onClick={() => { move.reset(); if (a.action === "exclude") setDeclining(true); else setAsking(a); }}>{a.label}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        {blocked.map((reason) => <p key={reason} className="text-amber-800">{reason}</p>)}
       </div>
-
-      <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
-        <div ref={bar} className="overflow-x-auto"><TabsList variant="line">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="details">Details</TabsTrigger>
-          <TabsTrigger value="scoring">Scoring</TabsTrigger>
-          <TabsTrigger value="documents">Documents ({b.documents.length})</TabsTrigger>
-          <TabsTrigger value="requirements">Requirements ({requirements.data?.length ?? "…"}){open > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-xs text-amber-900">{open} open</span>}</TabsTrigger>
-          <TabsTrigger value="package">Submission Package</TabsTrigger>
-          <TabsTrigger value="catalogue">Catalogue</TabsTrigger>
-          <TabsTrigger value="rate">Rate</TabsTrigger>
-          <TabsTrigger value="submit">Submit</TabsTrigger>
-          <TabsTrigger value="results">Results</TabsTrigger>
-          <TabsTrigger value="versions">Versions ({b.versions.length})</TabsTrigger>
-          <TabsTrigger value="activity">Activity</TabsTrigger>
-        </TabsList></div>
-
-        <TabsContent value="overview" className="grid items-start gap-5 pt-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <Section title="Tender information">
-            <FactGrid inside className="grid-cols-2 xl:grid-cols-3" facts={facts.map(([label, value]) => [label, <Known key={label} value={value} />])} />
-          </Section>
-          <div className="space-y-5">
-            <Section title="Who and how urgent">
-              <div className="space-y-4 p-5">
-                <label className="block space-y-1 text-xs text-muted-foreground">
-                  Owner
-                  <select className={`${selectClass} block w-full text-foreground`} disabled={!can("work_bids") || set.isPending} value={b.owner?.id ?? ""} onChange={(e) => set.mutate({ field: "owner", body: { owner_id: e.target.value ? Number(e.target.value) : null } })}>
-                    <option value="">No owner</option>
-                    {b.owner && !people.data?.some((p) => p.id === b.owner!.id) && <option value={b.owner.id}>{b.owner.name}</option>}
-                    {people.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                </label>
-                <label className="block space-y-1 text-xs text-muted-foreground">
-                  Priority
-                  <select className={`${selectClass} block w-full text-foreground`} disabled={!can("work_bids") || set.isPending} value={b.priority ?? ""} onChange={(e) => set.mutate({ field: "priority", body: { priority: e.target.value || null } })}>
-                    <option value="">No priority</option>
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </label>
-              </div>
-            </Section>
-            <Section title="Matching keywords"><div className="px-5 py-4"><MatchReasons reasons={b.match_reasons} /></div></Section>
-            {asked_for > 0 && (
-              <Section title="Papers for this tender" action={<button type="button" className="rounded text-xs font-medium text-primary hover:underline" onClick={() => setTab("requirements")}>Open the list</button>}>
-                <div className="space-y-2 px-5 py-4">
-                  <p>{asked_for - open} of {asked_for} settled</p>
-                  <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary" style={{ width: `${((asked_for - open) * 100) / asked_for}%` }} /></span>
-                </div>
-              </Section>
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="details" className="pt-3"><DetailsTab id={id} /></TabsContent>
-
-        <TabsContent value="scoring" className="pt-3"><ScoreTable id={id} /></TabsContent>
-
-        <TabsContent value="requirements" className="pt-3"><RequirementsTab id={id} /></TabsContent>
-        <TabsContent value="package" className="pt-3"><PackageTab id={id} /></TabsContent>
-        <TabsContent value="catalogue" className="pt-3"><CatalogueTab id={id} /></TabsContent>
-        <TabsContent value="rate" className="pt-3"><RateTab id={id} status={b.status} /></TabsContent>
-
-        <TabsContent value="submit" className="pt-3"><SubmitTab bid={b} openTab={setTab} /></TabsContent>
-        <TabsContent value="results" className="pt-3"><ResultsTab bid={b} /></TabsContent>
-
-        <TabsContent value="documents" className="pt-3">
-          <DocumentsTab bid={b} />
-        </TabsContent>
-
-        <TabsContent value="versions" className="pt-3">
-          <ol className="panel divide-y overflow-hidden">
-            {b.versions.map((v) => (
-              <li key={v.version_no} className="px-5 py-3.5">
-                <p>
-                  <b>Version {v.version_no}</b>
-                  {v.is_material && <Chip tone="red" className="ml-2">Material change</Chip>}
-                  <span className="ml-2 text-xs text-muted-foreground">{formatDateTime(v.created_at)} · {v.created_by ?? "System"} · {v.source.replaceAll("_", " ")}</span>
-                </p>
-                {v.reason && <p className="text-muted-foreground">Reason: {v.reason}</p>}
-                <ul className="mt-1">
-                  {Object.entries(v.changes).map(([field, change]) => (
-                    <li key={field}>{field}: <del className="text-muted-foreground">{formatChange(field, change.old)}</del> → <ins className="font-medium no-underline">{formatChange(field, change.new)}</ins></li>
-                  ))}
-                  {v.version_no === 1 && <li className="text-muted-foreground">First recorded</li>}
-                </ul>
-              </li>
-            ))}
-          </ol>
-        </TabsContent>
-
-        <TabsContent value="activity" className="pt-3"><Activity id={id} /></TabsContent>
-      </Tabs>
-
       {asking && (
         <ReasonDialog
           title={asking.label}
@@ -263,17 +186,8 @@ export default function BidPage() {
           onClose={() => setAsking(null)}
         />
       )}
-      {editing && <EditDialog bid={b} onClose={() => setEditing(false)} onSaved={saved} />}
-    </div>
-  );
-}
-
-function Activity({ id }: { id: string }) {
-  const events = useQuery({ queryKey: ["activity", id], queryFn: () => api<AuditEvent[]>(`/bids/${id}/activity`) });
-  if (events.isPending) return <Loading rows={3} />;
-  if (events.isError) return <ErrorState error={events.error} retry={events.refetch} />;
-  if (events.data.length === 0) return <Empty>Nothing has happened to this bid yet.</Empty>;
-  return (
-    <div className="panel p-5"><Timeline events={events.data} /></div>
+      {declining && <NotForUs bid={b} onClose={() => setDeclining(false)} />}
+      {editing && <EditDialog bid={b} onClose={() => setEditing(false)} onSaved={onSaved} />}
+    </header>
   );
 }

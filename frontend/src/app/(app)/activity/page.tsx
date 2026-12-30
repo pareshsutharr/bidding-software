@@ -19,7 +19,7 @@ export default function ActivityPage() {
   const events = log.data?.pages.flat() ?? [];
   return (
     <>
-      <PageHeader title="Activity Log" description="Who did what, newest first." />
+      <PageHeader title="Activity log" description="Who did what, newest first." />
       {log.isPending ? <Loading /> : log.isError ? <ErrorState error={log.error} retry={log.refetch} /> : events.length === 0 ? <Empty>Nothing has happened yet.</Empty> : (
         <div className="panel p-5"><Timeline events={events} /></div>
       )}

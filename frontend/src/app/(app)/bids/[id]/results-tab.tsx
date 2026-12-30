@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Deadline, Empty, ErrorState, Known, Loading, Section, selectClass } from "@/components/common";
 import { Field, moneyInput, read, readText } from "@/components/field";
 import { ReasonDialog } from "@/components/reason-dialog";
-import { useCan } from "@/components/shell";
+import { useCan } from "@/components/me";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

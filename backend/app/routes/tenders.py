@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app import audit, scoring
@@ -14,9 +14,8 @@ from app.db import get_db
 from app.errors import Conflict, NotFound
 from app.models import AuditEvent, Bid, BidScore, Keyword, User
 from app.permissions import Permission, permissions_for
-from app.routes.bids import VIEWS, BidRow
 from app.security import require
-from app.workflow import TAKEN_OVER, Status
+from app.workflow import TAKEN_OVER
 
 router = APIRouter(prefix="/api", tags=["tenders"])
 Viewer = Annotated[User, Depends(require(Permission.VIEW_BIDS))]
@@ -171,57 +170,6 @@ def bid_score(bid_id: int, user: Viewer, db: Db) -> ScoreOut | None:
     """Null when the bid has not been scored yet."""
     row = db.scalar(select(BidScore).where(BidScore.bid_id == bid_id, BidScore.company_id == user.company_id))
     return ScoreOut.model_validate(row) if row else None
-
-
-class Dashboard(BaseModel):
-    total: int
-    added_today: int
-    relevant: int
-    high: int
-    waiting: int
-    mine: int
-    rejected: int
-    stages: list[tuple[str, int]]
-    top: list[BidRow]
-
-
-@router.get("/dashboard")
-def dashboard(user: Viewer, db: Db) -> Dashboard:
-    mine = and_(Bid.company_id == user.company_id, not_hidden())
-
-    def count(*where: Any) -> int:
-        query = select(func.count()).select_from(Bid).outerjoin(BidScore, BidScore.bid_id == Bid.id)
-        return db.scalar(query.where(mine, *where)) or 0
-
-    still_open = or_(Bid.closes_at > func.now(), Bid.closes_at.is_(None))
-    ist_today = func.date_trunc("day", func.now(), "Asia/Kolkata")
-    by_status = dict(db.execute(select(Bid.status, func.count()).where(mine).group_by(Bid.status)).all())
-    stages = {
-        "Shortlisted": (Status.SHORTLISTED, Status.GO_PENDING),
-        "Preparing": (Status.PREPARING,),
-        "Rate": (Status.RATE_PENDING, Status.READY_TO_SUBMIT),
-        "Submitted": (Status.SUBMITTED, Status.TECHNICAL_EVALUATION, Status.FINANCIAL_EVALUATION),
-        "Won": (Status.WON,),
-    }
-    top = db.scalars(
-        select(Bid)
-        .join(BidScore, BidScore.bid_id == Bid.id)
-        .options(joinedload(Bid.owner), joinedload(Bid.score))
-        .where(mine, VIEWS["inbox"], still_open, BidScore.total >= scoring.MEDIUM)
-        .order_by(*scoring.OURS_FIRST)
-        .limit(5)
-    ).all()
-    return Dashboard(
-        total=sum(by_status.values()),
-        added_today=count(Bid.created_at >= ist_today),
-        relevant=count(BidScore.total >= scoring.MEDIUM),
-        high=count(BidScore.level == "high"),
-        waiting=count(VIEWS["inbox"], still_open),
-        mine=count(VIEWS["mine"]),
-        rejected=count(VIEWS["rejected"]),
-        stages=[(name, sum(by_status.get(s, 0) for s in group)) for name, group in stages.items()],
-        top=[BidRow.model_validate(b) for b in top],
-    )
 
 
 class LogEvent(BaseModel):

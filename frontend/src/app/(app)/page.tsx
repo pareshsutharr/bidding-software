@@ -1,55 +1,46 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Briefcase, CalendarPlus, CircleCheck, CircleHelp, ClipboardList, Clock3, FileCheck2, FileX2, Flame, Inbox, PackageCheck, Target } from "lucide-react";
+import { BriefcaseBusiness, ChevronRight, CircleCheck, Send, Sparkles, Trophy } from "lucide-react";
 import Link from "next/link";
-import { TenderButtons } from "@/components/add-tender";
-import { Deadline, Empty, ErrorState, Known, Loading, MockBadge, More, PageHeader, Section, StatusBadge } from "@/components/common";
-import { OursBadge, ScoreBadge, ScoreRing } from "@/components/score";
-import { useCan } from "@/components/shell";
-import { Stat, type StatProps } from "@/components/stat";
-import { Timeline } from "@/components/timeline";
+import { AddBids } from "@/components/add-bids";
+import { Deadline, Empty, ErrorState, Loading, MockBadge, More, PageHeader, Section } from "@/components/common";
+import { NewBid, WorkRow } from "@/components/flow";
+import { useCan, useMe } from "@/components/me";
+import { useHome, useWork } from "@/components/nav";
+import { Stat } from "@/components/stat";
 import { api } from "@/lib/api";
-import { formatMoney, formatNumber } from "@/lib/format";
-import type { BidGroup, BidRow, Dashboard, Deadlines, LogEvent, MissingSummary, Today } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { formatNumber } from "@/lib/format";
+import type { Deadlines, Task } from "@/lib/types";
 
-export default function DashboardPage() {
-  const can = useCan();
-  const today = useQuery({ queryKey: ["today"], queryFn: () => api<Today>("/today"), refetchInterval: 60_000 });
-  const dashboard = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>("/dashboard"), refetchInterval: 60_000 });
-  if (today.isPending || dashboard.isPending) return <Loading />;
-  if (today.isError) return <ErrorState error={today.error} retry={today.refetch} />;
-  if (dashboard.isError) return <ErrorState error={dashboard.error} retry={dashboard.refetch} />;
-  const { approvals, mine, uploads_waiting, unowned } = today.data;
-  const d = dashboard.data;
+const SHOWN = 6;
+
+export default function HomePage() {
+  const me = useMe();
+  const home = useHome();
+  if (home.isPending) return <Loading />;
+  if (home.isError) return <ErrorState error={home.error} retry={home.refetch} />;
+  const h = home.data;
   return (
     <>
-      <PageHeader title="Dashboard" description="What came in, what needs a decision and how ready the documents are."><TenderButtons /></PageHeader>
+      <PageHeader title={`Hello, ${me.data?.name.split(" ")[0]}`} description="Here is what needs you now."><AddBids /></PageHeader>
       <div className="space-y-6">
-        {(uploads_waiting > 0 || unowned > 0) && (
-          <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950">
-            <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-700" />
-            <ul className="space-y-1">
-              {uploads_waiting > 0 && <li><Link className="font-medium underline underline-offset-4" href="/uploads">{uploads_waiting} {uploads_waiting === 1 ? "upload needs" : "uploads need"} your attention</Link></li>}
-              {unowned > 0 && <li>{unowned} active {unowned === 1 ? "bid has" : "bids have"} no owner.</li>}
-            </ul>
-          </div>
-        )}
-        <Tenders d={d} />
-        <Papers />
-        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
+        <ul aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="New bids for us" value={h.new} icon={Sparkles} tone="indigo" note={h.added_today ? `${formatNumber(h.added_today)} came in today` : "None came in today"} href="/inbox" />
+          <Stat label="In progress" value={h.in_work} icon={BriefcaseBusiness} tone="sky" note="Being prepared" href="/my-tenders" />
+          <Stat label="Submitted" value={h.with_buyer} icon={Send} tone="amber" note="Waiting for the buyer" href="/submissions" />
+          <Stat label="Won" value={h.won} icon={Trophy} tone="green" note="So far" href="/submissions?stage=finished" />
+        </ul>
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="space-y-6">
-            {approvals && approvals.total > 0 && <Group title="Waiting for approval" group={approvals} empty="" />}
-            <Section title="Best open tenders" description="Only our products first, then the highest scores" action={<More href="/inbox">View all</More>}>
-              {d.top.length === 0 ? <Empty inside>Nothing needs attention. Open tenders with a score of 50 or more show up here.</Empty> : <ul className="divide-y">{d.top.map((b) => <TopTender key={b.id} bid={b} />)}</ul>}
+            <DoNext />
+            <Section title="Best new bids" description="Bids for our own products first, then the best score" action={<More href="/inbox">See all</More>}>
+              {h.best.length === 0 ? <Empty inside>No new bid with a good score is waiting.</Empty> : <ul className="divide-y">{h.best.map((b) => <NewBid key={b.id} bid={b} short />)}</ul>}
             </Section>
-            {can("work_bids") && <Group title="My bids to work on" group={mine} empty="You have no bids in progress." href="/inbox" action="Open the Tender Inbox" />}
-            {approvals?.total === 0 && <Group title="Waiting for approval" group={approvals} empty="Nothing is waiting for approval." />}
           </div>
           <div className="space-y-6">
             <Upcoming />
-            <Recent />
+            {h.tasks.length > 0 && <Tasks tasks={h.tasks} />}
           </div>
         </div>
       </div>
@@ -57,77 +48,40 @@ export default function DashboardPage() {
   );
 }
 
-function Tenders({ d }: { d: Dashboard }) {
-  const tiles: StatProps[] = [
-    { label: "Total tenders", value: d.total, icon: Inbox, href: "/bids?closing=all" },
-    { label: "Added today", value: d.added_today, icon: CalendarPlus, tone: "sky", href: "/bids?closing=all&sort=created_at&descending=true" },
-    { label: "Relevant", value: d.relevant, icon: Target, tone: "indigo", note: "Score 50+", href: "/scoring" },
-    { label: "High score", value: d.high, icon: Flame, tone: "red", note: "Score 80+", href: "/scoring" },
-    { label: "Waiting for a decision", value: d.waiting, icon: Clock3, tone: "amber", href: "/inbox" },
-    { label: "My tenders", value: d.mine, icon: Briefcase, tone: "green", href: "/my-tenders" },
-    { label: "Rejected and auctions", value: d.rejected, icon: Ban, href: "/rejected" },
-  ];
+/** One line and one button for every bid that waits for this person. */
+function DoNext() {
+  const works = useCan()("work_bids");
+  const work = useWork();
+  if (work.isPending) return <Loading rows={3} />;
+  if (work.isError) return <ErrorState error={work.error} retry={work.refetch} />;
+  const mine = work.data.items.filter((i) => i.next && !i.next.waiting);
+  if (!works && mine.length === 0) return null;
   return (
-    <section aria-label="Tenders" className="space-y-2.5">
-      <h2 className="eyebrow">Tenders</h2>
-      <ul aria-label="Summary" className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">{tiles.map((t) => <Stat key={t.label} {...t} />)}</ul>
-      <Stages stages={d.stages} />
-    </section>
+    <Section title="Do this next" count={mine.length} description={mine.length ? "The closest deadline first" : undefined} action={mine.length > SHOWN && <More href="/my-tenders">See all {formatNumber(mine.length)}</More>}>
+      {mine.length === 0
+        ? <Empty inside icon={CircleCheck} href="/inbox" action="Look at the new bids">{work.data.total ? "Nothing needs you now. Your bids wait for someone else." : "You are not working on a bid yet. Accept one, and the app tells you what to do."}</Empty>
+        : <ul className="divide-y">{mine.slice(0, SHOWN).map((i) => <WorkRow key={i.bid.id} item={i} />)}</ul>}
+    </Section>
   );
 }
 
-/** How many tenders stand at each step now. The bar is the share of the largest step. */
-function Stages({ stages }: { stages: Dashboard["stages"] }) {
-  const most = Math.max(1, ...stages.map(([, n]) => n));
+const row = "px-5 py-3.5 outline-none transition-colors hover:bg-muted/60 focus-visible:bg-accent";
+
+/** Things that belong to no single bid. */
+function Tasks({ tasks }: { tasks: Task[] }) {
   return (
-    <section aria-label="Progress" className="panel p-4">
-      <h3 className="text-xs text-muted-foreground">Tenders at each stage now</h3>
-      <ol className="mt-3 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-5">
-        {stages.map(([name, n]) => (
-          <li key={name}>
-            <span className="flex items-baseline justify-between gap-2"><span>{name}</span><b className="font-semibold tabular-nums">{formatNumber(n)}</b></span>
-            <span aria-hidden className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary" style={{ width: n ? `max(${(n / most) * 100}%, 0.375rem)` : 0 }} /></span>
+    <Section title="When you have a minute" label="Tasks">
+      <ul className="divide-y">
+        {tasks.map((t) => (
+          <li key={t.link + t.title}>
+            <Link href={t.link} className={`${row} flex items-center gap-3`}>
+              <span className="min-w-0 flex-1"><span className="block font-medium">{t.title}</span><span className="block text-xs text-muted-foreground">{t.detail}</span></span>
+              <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </Link>
           </li>
         ))}
-      </ol>
-    </section>
-  );
-}
-
-function Papers() {
-  const query = useQuery({ queryKey: ["missing-summary"], queryFn: () => api<MissingSummary>("/requirements/missing-summary"), refetchInterval: 120_000 });
-  if (query.isPending) return <Loading rows={2} />;
-  if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
-  const p = query.data;
-  const tiles: StatProps[] = [
-    { label: "Documents required", value: p.required, icon: ClipboardList, href: "/requirements" },
-    { label: "Documents available", value: p.available, icon: FileCheck2, tone: "green", href: "/requirements" },
-    { label: "Documents missing", value: p.missing, icon: FileX2, tone: "red", href: "/missing-documents" },
-    { label: "Awaiting confirmation", value: p.awaiting, icon: CircleHelp, tone: "amber", href: "/missing-documents" },
-    { label: "Packages made", value: p.packages, icon: PackageCheck, tone: "indigo", href: "/packages" },
-  ];
-  return (
-    <section aria-label="Documents" className="space-y-2.5">
-      <h2 className="eyebrow">Documents <span className="tracking-normal normal-case">· compulsory ones, in the tenders you are preparing</span></h2>
-      <ul aria-label="Documents summary" className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">{tiles.map((t) => <Stat key={t.label} {...t} />)}</ul>
-    </section>
-  );
-}
-
-const row = "gap-x-4 gap-y-1.5 px-5 py-3.5 outline-none transition-colors hover:bg-muted/60 focus-visible:bg-accent";
-
-function TopTender({ bid: b }: { bid: BidRow }) {
-  return (
-    <li>
-      <Link href={`/bids/${b.id}`} className={cn(row, "flex flex-wrap items-center")}>
-        <ScoreRing total={b.score_total} level={b.score_level} />
-        <span className="min-w-0 flex-1 basis-60">
-          <span className="block truncate font-medium">{b.title ?? "Item not known"}</span>
-          <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">{b.bid_number} {b.is_mock && <MockBadge />} · {b.organisation ?? b.ministry ?? "Buyer not known"} <OursBadge show={b.only_our_products} /></span>
-        </span>
-        <Deadline at={b.closes_at} className="sm:text-right" />
-      </Link>
-    </li>
+      </ul>
+    </Section>
   );
 }
 
@@ -143,50 +97,11 @@ function Upcoming() {
         <ul className="max-h-96 divide-y overflow-y-auto">
           {items.map((d, i) => (
             <li key={i}>
-              <Link href={`/bids/${d.bid_id}${d.kind === "clarification" ? "?tab=results" : ""}`} className={cn(row, "block space-y-1")}>
+              <Link href={`/bids/${d.bid_id}${d.kind === "clarification" ? "?tab=results" : ""}`} className={`${row} block space-y-1`}>
                 <span className="block text-xs font-medium text-muted-foreground">{d.kind === "clarification" ? "Answer the buyer" : "Submit the bid"}</span>
                 <span className="block truncate font-medium">{d.title ?? "Item not known"}</span>
                 <span className="block text-xs text-muted-foreground">{d.bid_number} {d.is_mock && <MockBadge />} · {d.owner ?? "No owner"}</span>
                 <Deadline at={d.due_at} past="Late" exact={d.kind === "clarification"} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-function Recent() {
-  const query = useQuery({ queryKey: ["activity", "recent"], queryFn: () => api<LogEvent[]>("/activity?limit=15"), refetchInterval: 60_000 });
-  if (query.isPending) return <Loading rows={4} />;
-  if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
-  return (
-    <Section title="Recent activity" description="Latest actions across all tenders" action={<More href="/activity">Full log</More>}>
-      {query.data.length === 0 ? <Empty inside>Nothing has happened yet.</Empty> : (
-        <div tabIndex={0} role="group" aria-label="Latest actions" className="max-h-[28rem] overflow-y-auto px-5 py-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"><Timeline events={query.data} /></div>
-      )}
-    </Section>
-  );
-}
-
-function Group({ title, group, ...empty }: { title: string; group: BidGroup; empty: string; href?: string; action?: string }) {
-  return (
-    <Section title={title} count={group.total} description={group.total > group.items.length ? `Showing the ${group.items.length} closest deadlines` : undefined}>
-      {group.items.length === 0 ? <Empty inside href={empty.href} action={empty.action}>{empty.empty}</Empty> : (
-        <ul className="max-h-[32rem] divide-y overflow-y-auto">
-          {group.items.map((bid) => (
-            <li key={bid.id}>
-              <Link href={`/bids/${bid.id}`} className={cn(row, "grid sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center")}>
-                <span className="min-w-0 space-y-1.5">
-                  <span className="block truncate font-medium"><Known value={bid.title} /></span>
-                  <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                    {bid.bid_number} {bid.is_mock && <MockBadge />} {bid.organisation}
-                    {bid.changed_since_approval && <b className="text-red-700">Terms changed</b>}
-                  </span>
-                  <span className="flex flex-wrap items-center gap-1.5"><StatusBadge status={bid.status} /><ScoreBadge total={bid.score_total} level={bid.score_level} /><span className="ml-1 text-xs tabular-nums"><span className="text-muted-foreground">Value: </span><Known value={formatMoney(bid.estimated_value)} /></span></span>
-                </span>
-                <Deadline at={bid.closes_at} className="sm:text-right" />
               </Link>
             </li>
           ))}

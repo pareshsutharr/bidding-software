@@ -4,25 +4,30 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { Empty, ErrorState, Loading } from "@/components/common";
+import { Empty, ErrorState, Loading, Section } from "@/components/common";
 import { FileButton, useOpenFile } from "@/components/files";
-import { useCan } from "@/components/shell";
+import { useCan } from "@/components/me";
 import { scanSummary } from "@/components/upload-files";
 import { Button } from "@/components/ui/button";
 import { api, errorText, upload } from "@/lib/api";
 import { formatDateTime, formatDollars, formatSize } from "@/lib/format";
-import type { BidDetail, Read, Reads, ScanResult } from "@/lib/types";
+import type { BidDetail, Read, Reads, ScannedFile, ScanResult } from "@/lib/types";
 
 const busy = (r: Read) => r.status === "queued" || r.status === "running";
 
 const useReads = (id: string) =>
   useQuery({ queryKey: ["reads", id], queryFn: () => api<Reads>(`/bids/${id}/reads`), refetchInterval: (q) => (q.state.data?.items.some(busy) ? 2000 : false) });
 
-/** Loads the whole tender again when a reading ends, whichever tab is open. */
+/** The files of this bid with pages that are a scan. */
+export const useScanned = (id: string) =>
+  useQuery({ queryKey: ["scanned", id], queryFn: () => api<ScannedFile[]>(`/bids/${id}/scanned`), refetchInterval: (q) => (q.state.data?.some((f) => f.waiting) ? 3000 : false) });
+
+/** Loads the whole bid again when a reading ends, by AI or by OCR, whichever tab is open. */
 export function useFinishedReads(id: string) {
   const client = useQueryClient();
   const reads = useReads(id);
-  const waiting = reads.data?.items.filter(busy).length ?? 0;
+  const scanned = useScanned(id);
+  const waiting = (reads.data?.items.filter(busy).length ?? 0) + (scanned.data?.filter((f) => f.waiting).length ?? 0);
   const before = useRef(0);
   useEffect(() => {
     if (waiting < before.current) client.invalidateQueries();
@@ -35,24 +40,55 @@ function ReadStatus({ read }: { read: Read }) {
   if (busy(read)) return <p role="status" className="text-sky-900">{read.error ?? (read.status === "queued" ? "Waiting to be read…" : "Claude is reading this PDF. This usually takes under a minute; a long one takes longer.")}</p>;
   return (
     <p className="text-green-800">
-      Read by AI {formatDateTime(read.finished_at)} · {read.pages} {read.pages === 1 ? "page" : "pages"}{read.cost_usd !== null && ` · cost ${formatDollars(read.cost_usd)}`}. See Details and Requirements for what was found.
+      Read by AI {formatDateTime(read.finished_at)} · {read.pages} {read.pages === 1 ? "page" : "pages"}{read.cost_usd !== null && ` · cost ${formatDollars(read.cost_usd)}`}. What was found is on this page and under Papers.
     </p>
   );
 }
 
-export function DocumentsTab({ bid }: { bid: BidDetail }) {
-  const id = String(bid.id);
-  const can = useCan()("work_bids");
+/** What OCR read from the scanned pages of one file. */
+function ScannedPages({ file: f, onOpen }: { file: ScannedFile; onOpen: (page: number) => void }) {
+  if (f.waiting) return <p role="status" className="text-sky-900">Reading the scanned pages by OCR. This takes a few seconds for each page.</p>;
+  if (f.problem) return <p className="text-amber-800">{f.problem}</p>;
+  return (
+    <details className="group">
+      <summary className="cursor-pointer text-amber-800">{f.pages.length} scanned {f.pages.length === 1 ? "page" : "pages"} read by OCR. Please check: OCR can misread words and numbers. <span className="font-medium text-primary underline group-open:hidden">Show the text</span></summary>
+      <ul className="mt-2 space-y-3">
+        {f.pages.map((p) => (
+          <li key={p.page} className="overflow-hidden rounded-lg border">
+            <p className="flex flex-wrap items-center gap-x-3 border-b bg-muted/40 px-3 py-1.5 text-xs"><button type="button" className="font-medium text-primary underline" onClick={() => onOpen(p.page)}>Page {p.page}</button>{!p.clear && <span className="font-medium text-amber-800">Hard to read. Look at the page itself.</span>}</p>
+            <p className="max-h-80 overflow-y-auto px-3 py-2 text-xs leading-5 break-words whitespace-pre-wrap">{p.text || "No words were found on this page."}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function useAddPdf(id: string) {
   const client = useQueryClient();
-  const reads = useReads(id);
-  const open = useOpenFile();
-  const add = useMutation({
+  return useMutation({
     mutationFn: (files: File[]) => upload<{ scan: ScanResult }>(`/bids/${id}/documents`, files),
     onSuccess: ({ scan }) => {
       client.invalidateQueries();
       if ("pages" in scan) toast.success("PDF added and read in full."); else toast.info(`PDF added. ${scan.problem}`);
     },
   });
+}
+
+/** The button of the next step, when that is the bid's PDF. */
+export function AddPdf({ id, label }: { id: string; label: string }) {
+  const add = useAddPdf(id);
+  return <><FileButton label={label} name="The bid PDF" accept=".pdf" size="lg" variant="default" pending={add.isPending} onPick={(files) => add.mutate(files)} />{add.isError && <div className="basis-full"><ErrorState error={add.error} /></div>}</>;
+}
+
+export function BidPdfs({ bid }: { bid: BidDetail }) {
+  const id = String(bid.id);
+  const can = useCan()("work_bids");
+  const client = useQueryClient();
+  const reads = useReads(id);
+  const open = useOpenFile();
+  const add = useAddPdf(id);
+  const scanned = useScanned(id).data ?? [];
   const read = useMutation({
     mutationFn: (fileId: number) => api(`/bids/${id}/documents/${fileId}/read`, { method: "POST" }),
     onSettled: () => client.invalidateQueries({ queryKey: ["reads", id] }),
@@ -62,24 +98,25 @@ export function DocumentsTab({ bid }: { bid: BidDetail }) {
   if (reads.isError) return <ErrorState error={reads.error} retry={reads.refetch} />;
   const { items, scans, available, is_mock, left_today } = reads.data;
   return (
-    <div className="space-y-4">
+    <Section id="part-pdf" title="Bid PDF" count={bid.documents.length}>
       {can && (
-        <div className="flex flex-wrap items-center gap-3">
-          <FileButton label="Add PDF" name="Add a PDF to this tender" accept=".pdf" variant="default" pending={add.isPending} onPick={(files) => add.mutate(files)} />
+        <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3.5">
+          <FileButton label="Add PDF" name="Add a PDF to this bid" accept=".pdf" variant="default" pending={add.isPending} onPick={(files) => add.mutate(files)} />
           <p className="flex-1 basis-72 text-xs text-muted-foreground">
-            A bid PDF from GeM is read in full as soon as you add it, at no cost.{" "}
-            {!available ? "The AI reader, for scans and special conditions, is not set up."
+            A bid PDF from GeM is read in full as soon as you add it, at no cost. Scanned pages are read by OCR on our own computer, and you check them.{" "}
+            {!available ? "The AI reader, for special conditions, is not set up."
               : is_mock ? "Test reader: it only understands invented test PDFs and costs nothing."
-              : `"Read with AI" is for scans, the buyer's separate files and special conditions. It sends that PDF to Claude (Anthropic) and costs about $0.10 for a short bid, more for a long one. ${left_today} readings left today.`}
+              : `"Read with AI" is for the buyer's separate files, special conditions and scans that OCR cannot read. It sends that PDF to Claude (Anthropic) and costs about $0.10 for a short bid, more for a long one. ${left_today} readings left today.`}
           </p>
         </div>
       )}
-      {add.isError && <ErrorState error={add.error} />}
-      {bid.documents.length === 0 ? <Empty>No bid document yet. Download the bid PDF from GeM and add it here.</Empty> : (
-        <ul className="panel divide-y overflow-hidden">
+      {add.isError && <div className="border-b p-5"><ErrorState error={add.error} /></div>}
+      {bid.documents.length === 0 ? <Empty inside>No bid PDF yet. Download the bid PDF from GeM and add it here.</Empty> : (
+        <ul className="divide-y">
           {bid.documents.map((d) => {
             const last = items.find((r) => r.file_id === d.file_id);
             const scan = scans[d.file_id];
+            const pictures = scanned.find((f) => f.file_id === d.file_id);
             return (
               <li key={d.file_id} className="space-y-1 px-5 py-3.5">
                 <div className="flex flex-wrap items-center gap-3">
@@ -93,8 +130,9 @@ export function DocumentsTab({ bid }: { bid: BidDetail }) {
                   {!d.removed_at && <Button size="sm" variant="outline" disabled={open.isPending} onClick={() => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link` })}>Open</Button>}
                   {can && available && !d.removed_at && <Button size="sm" variant={last || scan ? "outline" : "default"} disabled={read.isPending || (!!last && busy(last)) || left_today === 0} onClick={() => read.mutate(d.file_id)}>{last?.status === "succeeded" ? "Read again" : "Read with AI"}</Button>}
                 </div>
-                {scan && <p className="text-green-800">Read in full {formatDateTime(scan.at)} · {scanSummary(scan)}. See Details and Requirements.</p>}
+                {scan && <p className="text-green-800">Read in full {formatDateTime(scan.at)} · {scanSummary(scan)}.</p>}
                 {scan?.warnings.map((w) => <p key={w} className="text-amber-800">{w}</p>)}
+                {pictures && <ScannedPages file={pictures} onOpen={(page) => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link`, page })} />}
                 {last && <ReadStatus read={last} />}
                 {d.removed_at && <p className="text-xs text-muted-foreground">The app keeps what it read, not the PDF. To open it here or read it with AI, add the PDF again. Then it stays.</p>}
               </li>
@@ -102,6 +140,6 @@ export function DocumentsTab({ bid }: { bid: BidDetail }) {
           })}
         </ul>
       )}
-    </div>
+    </Section>
   );
 }

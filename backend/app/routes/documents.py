@@ -1,7 +1,7 @@
 """The company's document library, and its letterhead."""
 
 import io
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import PurePath
@@ -24,6 +24,7 @@ from app.models import (
     BidRequirement,
     CompanyDocument,
     CompanyDocumentVersion,
+    FileText,
     Letterhead,
     RequirementDocument,
     StoredFile,
@@ -74,6 +75,21 @@ class VersionOut(BaseModel):
     created_at: datetime
 
 
+class DateOut(BaseModel):
+    on: date | None  # null: the paper says that it does not expire
+    page: int
+    quote: str
+    ocr: bool
+
+
+class LookOut(BaseModel):
+    """What the app found by itself about the expiry. A person decides."""
+
+    found: list[DateOut] = []
+    unclear: list[int] = []  # pages that OCR could not read well
+    problem: str | None = None
+
+
 class CompanyDocumentOut(BaseModel):
     id: int
     bid_id: int | None
@@ -91,9 +107,28 @@ class CompanyDocumentOut(BaseModel):
     used_by: int
     created_at: datetime
     versions: list[VersionOut]
+    look: LookOut | None  # null: the app has not looked into this copy yet
 
 
-def document_out(document: CompanyDocument, used_by: int = 0) -> CompanyDocumentOut:
+def _looks(db: Session, documents: Sequence[CompanyDocument]) -> dict[int, LookOut]:
+    """By file id. Written by the worker (file_texts.py)."""
+    ids = [d.current.file_id for d in documents]
+    query = select(FileText.file_id, FileText.status, FileText.error, FileText.dates)
+    return {
+        file_id: LookOut(**(dates or {}), problem=error)
+        for file_id, status, error, dates in db.execute(query.where(FileText.file_id.in_(ids)))
+        if dates is not None or status == "failed"
+    }
+
+
+def _out(db: Session, document: CompanyDocument) -> CompanyDocumentOut:
+    used_by = _used_by(db, document.company_id).get(document.id, 0)
+    return document_out(document, used_by, _looks(db, [document]).get(document.current.file_id))
+
+
+def document_out(
+    document: CompanyDocument, used_by: int = 0, look: LookOut | None = None
+) -> CompanyDocumentOut:
     kind = DOC_TYPES[document.doc_type]
     return CompanyDocumentOut(
         id=document.id,
@@ -121,6 +156,7 @@ def document_out(document: CompanyDocument, used_by: int = 0) -> CompanyDocument
             )
             for v in document.versions
         ],
+        look=look,
     )
 
 
@@ -158,7 +194,8 @@ def list_documents(user: Viewer, db: Db) -> list[CompanyDocumentOut]:
         .order_by(CompanyDocument.id.desc())
     ).all()
     used = _used_by(db, user.company_id)
-    return [document_out(d, used.get(d.id, 0)) for d in rows]
+    looks = _looks(db, rows)
+    return [document_out(d, used.get(d.id, 0), looks.get(d.current.file_id)) for d in rows]
 
 
 def add_version(
@@ -235,7 +272,7 @@ async def add_documents(request: Request, user: Worker, db: Db) -> AddedDocument
         except AppError:
             db.rollback()
             raise
-        return document_out(document)
+        return _out(db, document)
 
     result = AddedDocuments(added=[], rejected=[])
     async with uploaded(request, get_settings().max_files_per_upload) as files:
@@ -245,6 +282,34 @@ async def add_documents(request: Request, user: Worker, db: Db) -> AddedDocument
             except AppError as exc:
                 result.rejected.append(RejectedFile(filename=file.filename or "file", error=exc.message))
     return result
+
+
+class LookedAt(BaseModel):
+    id: int
+    version_no: int
+
+
+class NoExpiryIn(BaseModel):
+    documents: list[LookedAt] = Field(min_length=1, max_length=500)
+
+
+@router.post("/documents/no-expiry")
+def no_expiry(body: NoExpiryIn, user: Worker, db: Db) -> dict[str, int]:
+    """A person says for several papers at once that they do not expire. Only for papers without an answer in
+    which the app found no date, on pages that it could read well. Each one still has to be verified."""
+    changed = 0
+    for wanted in sorted(body.documents, key=lambda d: d.id):
+        document = _lock(db, user, wanted.id)
+        look = _looks(db, [document]).get(document.current.file_id)
+        plain = look and not (look.found or look.unclear or look.problem)
+        if not plain or document.version_no != wanted.version_no or expiry_state(document) != "unknown":
+            continue
+        document.no_expiry = True
+        document_changed(db, document.id)
+        _log(db, user, "changed", document, changes={"no_expiry": {"old": "False", "new": "True"}})
+        changed += 1
+    db.commit()
+    return {"changed": changed, "left": len(body.documents) - changed}
 
 
 def _lock(db: Session, user: User, document_id: int) -> CompanyDocument:
@@ -273,7 +338,7 @@ def get_document(document_id: int, user: Viewer, db: Db) -> CompanyDocumentOut:
     )
     if document is None:
         raise NotFound("Document not found.")
-    return document_out(document, _used_by(db, user.company_id).get(document.id, 0))
+    return _out(db, document)
 
 
 class DocumentIn(BaseModel):
@@ -314,7 +379,7 @@ def update_document(document_id: int, body: DocumentIn, user: Worker, db: Db) ->
         _log(db, user, "changed", document, changes=changes)
     db.commit()
     db.refresh(document)
-    return document_out(document, _used_by(db, user.company_id).get(document.id, 0))
+    return _out(db, document)
 
 
 @router.post("/documents/{document_id}/versions", status_code=201)
@@ -334,7 +399,7 @@ async def new_version(document_id: int, request: Request, user: Worker, db: Db) 
         _log(db, user, "new_version", document, version=document.version_no)
         db.commit()
         db.refresh(document)
-        return document_out(document, _used_by(db, user.company_id).get(document.id, 0))
+        return _out(db, document)
 
     async with uploaded(request) as files:
         return await run_in_threadpool(save, files[0])
@@ -357,7 +422,7 @@ def verify(document_id: int, body: VerifyIn, user: Worker, db: Db) -> CompanyDoc
     _log(db, user, "verified" if body.verified else "unverified", document, version=document.version_no)
     db.commit()
     db.refresh(document)
-    return document_out(document, _used_by(db, user.company_id).get(document.id, 0))
+    return _out(db, document)
 
 
 @router.delete("/documents/{document_id}", status_code=204)

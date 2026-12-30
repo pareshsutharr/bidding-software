@@ -78,7 +78,7 @@ def test_one_message_for_all_new_high_tenders(db, make_bid, owner, boss, admin):
     assert alerts.new_high_bids(db) == 0
     assert len(told(db, owner)) == len(told(db, boss)) == 1 and told(db, admin) == []
     assert (
-        told(db, owner)[0].startswith("3 new tenders with a high score. The best is")
+        told(db, owner)[0].startswith("3 new bids with a high score. The best is")
         and "Chair 2" in told(db, owner)[0]
     )
 
@@ -189,7 +189,7 @@ def test_managers_hear_of_both_approvals_and_the_asker_does_not(db, make_bid, ma
     body = {"action": "request_decision", "from_status": "SHORTLISTED", "reason": "Good fit"}
     assert login(boss).post(f"/api/bids/{bid.id}/transition", json=body).status_code == 200
     assert told(db, boss) == told(db, owner) == []
-    assert "go decision is waiting for your approval" in told(db, other, "approval")[0]
+    assert "this bid is waiting for your approval" in told(db, other, "approval")[0]
 
 
 # --- email ------------------------------------------------------------------------------------------

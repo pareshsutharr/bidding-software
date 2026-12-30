@@ -4,7 +4,7 @@ import zipfile
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import PurePath
-from typing import Annotated, BinaryIO
+from typing import Annotated, BinaryIO, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -19,8 +19,9 @@ from app.bid_files import GONE
 from app.config import get_settings
 from app.db import get_db
 from app.errors import AppError, Conflict, Forbidden, NotFound
+from app.file_texts import number_in
 from app.ingestion import save_uploaded_pdf
-from app.models import DocumentRead, StoredFile, UploadItem, User
+from app.models import DocumentRead, FileText, StoredFile, UploadItem, User
 from app.permissions import Permission
 from app.security import file_signature_ok, require
 from app.sources.manual import TEMPLATE_HEADINGS
@@ -45,6 +46,8 @@ class UploadOut(BaseModel):
     result: dict
     reading: str | None  # queued | running | succeeded | failed, if AI was asked to read it on arrival
     reading_problem: str | None
+    ocr: Literal["waiting", "done", "failed"] | None  # only for a PDF whose pages are a scan
+    ocr_number: str | None  # the bid number that OCR saw; a person checks it
     bid_id: int | None
     created_at: datetime
 
@@ -134,17 +137,38 @@ async def upload(request: Request, user: Worker, db: Db) -> UploadResult:
     return UploadResult(accepted=accepted, rejected=rejected)
 
 
+def _looks(db: Session, items: Sequence[UploadItem]) -> dict[int, tuple[str, str | None]]:
+    """For each PDF without GeM's layout: how far OCR is with it, and the bid number that it saw."""
+    unread = [i for i in items if i.status == "needs_bid_number" or "problem" in (i.result.get("scan") or {})]
+    rows = db.scalars(select(FileText).where(FileText.file_id.in_([i.file_id for i in unread])))
+    texts = {t.file_id: t for t in rows}
+    out: dict[int, tuple[str, str | None]] = {}
+    for item in unread:
+        text = texts.get(item.file_id)
+        if text is None or (text.status != "failed" and text.scans is None):
+            out[item.id] = ("waiting", None)
+        elif text.scans:
+            out[item.id] = ("done", number_in(text.scans))
+        elif text.scans is None:
+            out[item.id] = ("failed", None)
+    return out
+
+
 def _outs(db: Session, items: Sequence[UploadItem]) -> list[UploadOut]:
     ids = [i.result["read_id"] for i in items if "read_id" in i.result]
     reads = {r.id: r for r in db.scalars(select(DocumentRead).where(DocumentRead.id.in_(ids)))} if ids else {}
+    looks = _looks(db, [i for i in items if i.kind == "bid_pdf"])
     out = []
     for item in items:
         read = reads.get(item.result.get("read_id", 0))
+        ocr, number = looks.get(item.id, (None, None))
         out.append(
             UploadOut(
                 **{name: getattr(item, name) for name in UploadOut.model_fields if hasattr(item, name)},
                 reading=read and read.status,
                 reading_problem=read.error if read else item.result.get("read_problem"),
+                ocr=ocr,
+                ocr_number=number,
             )
         )
     return out

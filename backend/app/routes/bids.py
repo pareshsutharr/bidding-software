@@ -8,11 +8,11 @@ from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
-from app import audit, jobs, scoring, workflow
+from app import audit, file_texts, flow, jobs, scoring, workflow
 from app.bid_files import GONE, removed_files
 from app.bids import FIELD_LABELS, MANUAL_EDIT, BidFields, BidRecord, apply_record, lock_bid, not_hidden
 from app.db import get_db, utcnow
-from app.details import APIFY, FACTS, PDF, TENDER_IQ, compare
+from app.details import APIFY, FACTS, OCR, PDF, TENDER_IQ, compare
 from app.errors import AppError, Conflict, NotFound
 from app.models import AuditEvent, Bid, BidDocument, BidScore, BidSourceDetails, BidVersion, User
 from app.permissions import Permission, permissions_for
@@ -58,7 +58,7 @@ class BidRow(BaseModel):
     score_level: str | None
     match_reasons: list[str]
     only_our_products: bool
-    decision_reason: str | None = None  # only in the rejected view
+    decision_reason: str | None = None  # why the bid was put away
 
 
 class BidPage(BaseModel):
@@ -251,18 +251,23 @@ def list_bids(query: Annotated[ListQuery, Query()], user: Viewer, db: Db) -> Bid
     rows = [by_id[i] for i in ids if i in by_id]
     items = [BidRow.model_validate(b) for b in rows]
     if query.view == "rejected":
-        why = dict(
-            db.execute(
-                select(AuditEvent.bid_id, AuditEvent.reason)
-                .where(AuditEvent.bid_id.in_([b.id for b in rows]), AuditEvent.reason.is_not(None))
-                .where(AuditEvent.is_commercial.is_(False))
-                .ext(distinct_on(AuditEvent.bid_id))
-                .order_by(AuditEvent.bid_id, AuditEvent.id.desc())
-            ).all()
-        )
+        why = _last_reasons(db, [b.id for b in rows])
         for item in items:
             item.decision_reason = why.get(item.id)
     return BidPage(items=items, total=total, page=query.page, page_size=query.page_size)
+
+
+def _last_reasons(db: Session, ids: list[int]) -> dict[int, str]:
+    """What was written at the last decision on each bid. Never a manager's reason about the price limits."""
+    return dict(
+        db.execute(
+            select(AuditEvent.bid_id, AuditEvent.reason)
+            .where(AuditEvent.bid_id.in_(ids), AuditEvent.reason.is_not(None))
+            .where(AuditEvent.is_commercial.is_(False))
+            .ext(distinct_on(AuditEvent.bid_id))
+            .order_by(AuditEvent.bid_id, AuditEvent.id.desc())
+        ).all()
+    )
 
 
 class Facets(BaseModel):
@@ -300,7 +305,7 @@ def facets(user: Viewer, db: Db) -> Facets:
 
 class BulkIn(BaseModel):
     bid_ids: list[int] = Field(min_length=1, max_length=200)
-    action: Literal["shortlist", "exclude", "restore", "assign_to_me", "set_priority"]
+    action: Literal["accept", "shortlist", "exclude", "restore", "assign_to_me", "set_priority"]
     reason: str | None = Field(None, max_length=2000)
     priority: Priority | None = None
 
@@ -322,7 +327,9 @@ def bulk(body: BulkIn, user: Worker, db: Db) -> BulkOut:
     done, skipped = 0, []
     for bid in bids:
         try:
-            if body.action == "assign_to_me":
+            if body.action == "accept":
+                flow.accept(db, bid, user, body.reason)
+            elif body.action == "assign_to_me":
                 _assign(db, bid, user, user)
             elif body.action == "set_priority":
                 _set_priority(db, bid, body.priority, user)
@@ -376,8 +383,12 @@ def _detail(db: Session, bid_id: int, user: User) -> BidDetail:
         .where(BidVersion.bid_id == bid.id)
         .order_by(BidVersion.version_no.desc())
     ).all()
+    put_away = bid.status in ("FILTERED_OUT", "REJECTED", "CANCELLED")
     return BidDetail(
-        **BidRow.model_validate(bid).model_dump(),
+        **{
+            **BidRow.model_validate(bid).model_dump(),
+            "decision_reason": _last_reasons(db, [bid.id]).get(bid.id) if put_away else None,
+        },
         department=bid.department,
         emd_amount=bid.emd_amount,
         reverse_auction=bid.reverse_auction,
@@ -451,7 +462,7 @@ def move_bid(bid_id: int, body: TransitionIn, user: Viewer, db: Db) -> BidDetail
     # The workflow rule checks the exact permission for each action.
     rule = workflow.RULES.get(body.action)
     if rule and rule.form:
-        raise Conflict(f"Record this on the {rule.form.capitalize()} tab, so its details are saved too.")
+        raise Conflict("Record this in the step for it, so that its details are saved too.")
     bid = lock_bid(db, user.company_id, bid_id)
     workflow.transition(db, bid, body.action, user, body.reason, expected_status=body.from_status)
     db.commit()
@@ -574,7 +585,8 @@ def source_details(bid_id: int, user: Viewer, db: Db) -> SourceDetailsOut:
     # What we read from the PDF ourselves replaces the lists fetched earlier.
     data = {**(old.data if old else {}), **(pdf.data if pdf else {})}
     read_at = [r.details_at for r in (pdf, old) if r and r.details_at]
-    facts = compare(bid, rows)
+    read_by_ocr = BidSourceDetails(source=OCR, data=file_texts.bid_facts(db, bid.id))  # never saved
+    facts = compare(bid, [*rows, read_by_ocr])
     values = [v for f in facts for v in f["values"]]
     gone = removed_files(db, (v.get("file_id") for v in values))
     for value in values:

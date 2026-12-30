@@ -53,7 +53,7 @@ export function LoginForm() {
           </Button>
           <Button type="button" variant="link" className="h-auto p-0" onClick={() => { login.reset(); setRecovery(false); setFirst(null); }}>Back</Button>
         </div>
-        {recovery && <p className="text-muted-foreground">No recovery code either? An admin can turn off your phone code under Settings, Users.</p>}
+        {recovery && <p className="text-muted-foreground">No recovery code either? An admin can turn off your phone code under Settings, People.</p>}
       </form>
     );
   }

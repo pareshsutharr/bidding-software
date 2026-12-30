@@ -2,13 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ErrorState, Loading, Section, Toggle } from "@/components/common";
+import { ErrorState, Loading, Notice, Section, Toggle } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorText } from "@/lib/api";
 import { formatDateTime, formatDollars } from "@/lib/format";
-import type { ApifySettings } from "@/lib/types";
+import type { ApifySettings, FetchStatus } from "@/lib/types";
 
 const HOW: Record<string, string> = { running: "Running", succeeded: "Complete", partial: "Not complete", failed: "Failed" };
 type Limits = Pick<ApifySettings, "enabled" | "daily_limit_usd" | "monthly_limit_usd">;
@@ -30,6 +30,8 @@ export function GemSource() {
   if (settings.isError) return <ErrorState error={settings.error} retry={settings.refetch} />;
   const { connected, enabled, daily_limit_usd, monthly_limit_usd, spent_today, spent_month, runs } = settings.data;
   return (
+    <>
+    <Daily allowed={connected && enabled} />
     <Section
       title="Fetch bids, through Apify"
       description={`Used today ${formatDollars(spent_today)}, this month ${formatDollars(spent_month)}`}
@@ -67,10 +69,36 @@ export function GemSource() {
         )}
         <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
           <li>Apify is an unofficial, paid service of somebody else. It is not a GeM API, and it can stop working when GeM changes its site.</li>
-          <li>Nothing is fetched until a person presses Start fetching. A run never costs more than what is left of these limits.</li>
+          <li>Bids are fetched when a person presses Fetch bids, and every morning only if you turn that on. A run never costs more than what is left of these limits.</li>
           <li>Apify gets your keywords, and nothing else about your company. If GeM refuses, fetching stops at once.</li>
         </ul>
       </div>
     </Section>
+    </>
+  );
+}
+
+/** Off until an admin turns it on. */
+function Daily({ allowed }: { allowed: boolean }) {
+  const client = useQueryClient();
+  const status = useQuery({ queryKey: ["gem-fetch"], queryFn: () => api<FetchStatus>("/gem/fetch") });
+  const save = useMutation({
+    mutationFn: (on: boolean) => api<FetchStatus>("/gem/daily", { method: "PUT", body: { on } }),
+    onSuccess: (data) => { client.setQueryData(["gem-fetch"], data); toast.success(data.daily ? "New bids are now fetched every morning at 8:00." : "Bids are only fetched when someone presses the button."); },
+    onError: (e) => toast.error(errorText(e)),
+  });
+  if (!status.data) return null;
+  const { daily, daily_problem } = status.data;
+  return (
+    <section aria-label="Every morning" className="panel space-y-3 px-5 py-4">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="font-semibold">Fetch bids every morning at 8:00</h2>
+          <p className="text-xs text-muted-foreground">The app does it by itself, within the limits below. It needs the Mac to be on with the app running.</p>
+        </div>
+        <Toggle on={daily} disabled={save.isPending || (!allowed && !daily)} aria-label="Fetch bids every morning" title={daily ? "Turn off" : "Turn on"} onClick={() => save.mutate(!daily)} />
+      </div>
+      {daily_problem && <Notice>{daily_problem}</Notice>}
+    </section>
   );
 }

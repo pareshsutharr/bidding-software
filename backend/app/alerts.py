@@ -46,7 +46,7 @@ class Kind(StrEnum):
 
 
 LABELS = {
-    Kind.NEW_BID: "New tenders with a high score",
+    Kind.NEW_BID: "New bids with a high score",
     Kind.APPROVAL: "Approvals waiting for me",
     Kind.DEADLINE: "Bids closing in 72, 24 and 6 hours",
     Kind.CHANGE: "Changes to my bids",
@@ -169,9 +169,9 @@ def new_high_bids(db: Session, now: datetime | None = None) -> int:
         score, best = group[0]
         name = f"{best.bid_number}, {(best.title or 'item not known')[:120]} ({score.total}/100)"
         if len(group) == 1:
-            text, link = f"New tender with a high score: {name}.", None
+            text, link = f"New bid with a high score: {name}.", None
         else:
-            text, link = f"{len(group)} new tenders with a high score. The best is {name}.", "/inbox"
+            text, link = f"{len(group)} new bids with a high score. The best is {name}.", "/inbox"
         notify(
             db,
             company_id,

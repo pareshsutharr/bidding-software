@@ -71,7 +71,8 @@ function state(item: Upload): [Tone, string] {
   const { scan } = item.result;
   if (item.status !== "done" || !(scan || item.reading)) return [TONES[item.status], LABELS[item.status]];
   if (item.reading === "queued" || item.reading === "running") return ["indigo", "AI is reading"];
-  return item.reading === "succeeded" || (scan && "pages" in scan) ? ["green", "Read"] : ["amber", "Filed, not read"];
+  if (item.reading === "succeeded" || (scan && "pages" in scan)) return ["green", "Read"];
+  return ["amber", item.ocr === "done" ? "Read by OCR" : "Filed, not read"];
 }
 
 /** One uploaded file, what became of it, and what a person can do about it. */
@@ -104,6 +105,7 @@ export function UploadRow({ item }: { item: Upload }) {
       {item.status === "done" && r.scan && ("pages" in r.scan
         ? <><p className="text-xs text-muted-foreground">{scanSummary(r.scan)}</p>{r.scan.warnings.map((w) => <p key={w} className="text-xs text-amber-800">{w}</p>)}</>
         : item.reading !== "succeeded" && <p className="text-xs text-amber-800">{r.scan.problem}</p>)}
+      {item.status === "done" && item.ocr === "done" && item.reading !== "succeeded" && <p className="text-xs">Its pages were read by OCR. Open the bid and check them.</p>}
       {item.reading_problem && <p className="text-xs text-amber-800">{item.reading_problem}</p>}
       {!!r.errors?.length && (
         <details>
@@ -111,9 +113,11 @@ export function UploadRow({ item }: { item: Upload }) {
           <ul className="mt-1 list-disc pl-5">{r.errors.map((e) => <li key={e}>{e}</li>)}</ul>
         </details>
       )}
+      {item.status === "needs_bid_number" && item.ocr === "waiting" && <p role="status" className="text-xs text-sky-900">Looking for the number by OCR, in case this is a scan…</p>}
+      {item.status === "needs_bid_number" && item.ocr_number && <p className="text-xs font-medium text-amber-800">The number below was read by OCR. Please check it against the PDF, then save.</p>}
       {item.status === "needs_bid_number" && (
-        <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ path: "bid-number", body: { bid_number: new FormData(e.currentTarget).get("bid_number") } }); }}>
-          <Input name="bid_number" aria-label={`Bid number for ${item.filename}`} placeholder="GEM/2026/B/1234567" required />
+        <form key={item.ocr_number} className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ path: "bid-number", body: { bid_number: new FormData(e.currentTarget).get("bid_number") } }); }}>
+          <Input name="bid_number" aria-label={`Bid number for ${item.filename}`} placeholder="GEM/2026/B/1234567" defaultValue={item.ocr_number ?? ""} required />
           <Button type="submit" disabled={act.isPending}>Save</Button>
         </form>
       )}

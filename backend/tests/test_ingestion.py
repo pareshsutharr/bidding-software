@@ -137,9 +137,9 @@ def test_list_without_bid_number_column_fails_clearly_and_can_be_retried(login, 
     assert client.post(retry).json()["status"] == "queued"
     assert client.post(dismiss).status_code == 409
     run_jobs()
-    assert client.get("/api/today").json()["uploads_waiting"] == 1
+    assert client.get("/api/home").json()["tasks"][0]["link"] == "/uploads"
     assert client.post(dismiss).json()["status"] == "dismissed"
-    assert client.get("/api/today").json()["uploads_waiting"] == 0
+    assert not [t for t in client.get("/api/home").json()["tasks"] if t["link"] == "/uploads"]
 
 
 @pytest.mark.parametrize("text", ["05/02/2027", "05-02-2027", "2027-02-05", "05.02.2027"])

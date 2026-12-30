@@ -10,15 +10,20 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from difflib import SequenceMatcher
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.details import SOURCE_ORDER, proven
+from app.details import APIFY, PDF, SOURCE_ORDER, proven
 from app.models import Bid, BidLine, BidSourceDetails, CatalogueItem
 from app.reading import squash
+from app.sources.manual import parse_number
 
+MAX_LINES = 300
+Quantity = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=3)]
+_QUANTITY: TypeAdapter[Decimal] = TypeAdapter(Quantity)
 Result = Literal["meets", "exceeds", "deviates", "unknown"]
 
 # unit: (what it measures, how many of the base unit)
@@ -236,6 +241,82 @@ def line_state(line: BidLine) -> str:
 
 def lines_of(db: Session, bid_id: int) -> list[BidLine]:
     return list(db.scalars(select(BidLine).where(BidLine.bid_id == bid_id).order_by(BidLine.id)))
+
+
+@dataclass(frozen=True)
+class Listed:
+    """The buyer's list of items, as the bid's PDF or else "Fetch bids" gives it."""
+
+    rows: list[dict[str, Any]]
+    source: Literal["pdf", "apify"] | None
+
+    @classmethod
+    def best(cls, details: dict[str, dict[str, Any]]) -> "Listed":
+        for source in (PDF, APIFY):
+            if rows := (details.get(source) or {}).get("boq"):
+                return cls(rows, "pdf" if source == PDF else "apify")
+        return cls([], None)
+
+
+def details_of(db: Session, bid_id: int) -> dict[str, dict[str, Any]]:
+    wanted = select(BidSourceDetails.source, BidSourceDetails.data).where(BidSourceDetails.bid_id == bid_id)
+    return dict(db.execute(wanted).all())
+
+
+def listed_items(db: Session, bid_id: int) -> Listed:
+    return Listed.best(details_of(db, bid_id))
+
+
+def add_lines(
+    db: Session, bid: Bid, rows: list[dict[str, Any]], source: Literal["pdf", "apify", "manual"]
+) -> None:
+    """Fill an empty list of items."""
+    for row in rows[:MAX_LINES]:
+        quantity = None
+        try:  # what the reader wrote is only text until it proves to be a number
+            quantity = _QUANTITY.validate_python(parse_number(row.get("quantity")))
+        except ValidationError:
+            pass
+        title = row.get("title") or row.get("description") or "Item not named"
+        db.add(
+            BidLine(
+                company_id=bid.company_id,
+                bid_id=bid.id,
+                title=title[:500],
+                description=row.get("description") if row.get("title") else None,
+                quantity=quantity,
+                unit=(row.get("unit") or "")[:60] or None,
+                specs=[s for s in row.get("specs") or [] if s.get("name") and s.get("value")][:100],
+                source=source,
+            )
+        )
+    db.flush()
+    bid.catalogue_ready_at = None
+
+
+def list_warnings(bid: Bid, lines: list[BidLine], listed: Listed) -> list[str]:
+    """Why the list of items may not be the buyer's whole list."""
+    warnings = []
+    known = [ln.quantity for ln in lines if ln.quantity is not None]
+    if lines and len(known) == len(lines) and bid.quantity is not None and sum(known) != bid.quantity:
+        warnings.append(
+            f"The items add up to {sum(known).normalize():f}, but the bid's quantity is "
+            f"{bid.quantity.normalize():f}. Check them against the PDF."
+        )
+    here = sum(ln.source != "manual" for ln in lines)
+    if here and listed.rows and here != len(listed.rows):
+        who = "The PDF" if listed.source == PDF else "GeM"
+        warnings.append(f"{who} lists {len(listed.rows)} items, but {here} of them are here.")
+    if (
+        listed.source == PDF
+        and any(ln.source == APIFY for ln in lines)
+        and any(r.get("specs") for r in listed.rows)
+    ):
+        warnings.append(
+            "The bid PDF was read after these items were listed, and it has specifications that are not "
+            "shown here. Compare them. To take the list from the PDF, remove the items first."
+        )
+    return warnings
 
 
 def lines_fingerprint(lines: list[BidLine]) -> str:

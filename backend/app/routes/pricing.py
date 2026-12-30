@@ -18,7 +18,7 @@ from starlette.datastructures import UploadFile
 
 from app import audit, workflow
 from app.alerts import Kind, notify
-from app.bids import lock_bid, not_hidden
+from app.bids import lock_bid
 from app.catalogue import alike, bid_facts, lines_fingerprint, lines_of, words
 from app.db import get_db, utcnow
 from app.errors import Conflict, NotFound
@@ -117,10 +117,10 @@ class RatesOut(BaseModel):
 def _blocked(bid: Bid) -> str | None:
     if bid.status not in CAN_PROPOSE:
         if bid.status == "READY_TO_SUBMIT":
-            return "The rate is approved. A manager can send the bid back to change it."
-        return "Rates are proposed after the bid is approved for preparation."
+            return "The price is approved. A manager can send the bid back to change it."
+        return "The price is entered after this bid is approved."
     if bid.catalogue_ready_at is None:
-        return "First complete the match on the Catalogue tab."
+        return "The price comes after our product is chosen for every item."
     return None
 
 
@@ -175,6 +175,7 @@ class LineRate(BaseModel):
 class ProposeIn(BaseModel):
     rates: list[LineRate] = Field(min_length=1, max_length=300)
     note: str | None = Field(None, max_length=2000)
+    send: bool = False  # also ask for approval, if the papers are ready
 
     _tidy = field_validator("note", mode="before")(tidy)
 
@@ -216,6 +217,8 @@ def propose(bid_id: int, body: ProposeIn, user: Worker, db: Db) -> RatesOut:
     _log(db, user, bid, "rate.proposed", version=version.version_no, total=str(version.total))
     if bid.status == "RATE_PENDING":
         workflow.ask_for_approval(db, bid, user.id)
+    elif body.send and bid.documents_ready_at:
+        workflow.transition(db, bid, "request_rate", user)
     db.commit()
     return _rates_out(db, bid)
 
@@ -238,9 +241,9 @@ def _log(
 def _latest(db: Session, bid: Bid, version_id: int) -> RateVersion:
     versions = _versions(db, bid.id)
     if not versions or versions[0].id != version_id:
-        raise Conflict("Newer rates were proposed. Refresh to see them.")
+        raise Conflict("A newer price was entered. Refresh to see it.")
     if bid.status != "RATE_PENDING":
-        raise Conflict("This bid is not waiting for a rate decision.")
+        raise Conflict("This price is not waiting for approval.")
     return versions[0]
 
 
@@ -254,17 +257,19 @@ class ApproveIn(BaseModel):
 def approve(bid_id: int, version_id: int, body: ApproveIn, user: Decider, _: Coster, db: Db) -> RatesOut:
     """Approve the latest rates. Outside the manager's own limits this needs a reason."""
     bid = lock_bid(db, user.company_id, bid_id)
+    if bid.status == "PREPARING":  # nobody has to send it to the person who decides anyway
+        workflow.transition(db, bid, "request_rate", user, quiet=True)
     version = _latest(db, bid, version_id)
     lines = lines_of(db, bid.id)
     if version.fingerprint != lines_fingerprint(lines):
-        raise Conflict("The items changed after these rates were proposed. Propose the rates again.")
+        raise Conflict("The items changed after this price was entered. Enter the price again.")
     costs = _line_costs(db, lines)
     rates = {r["line_id"]: Decimal(r["rate"]) for r in version.lines}
     outside = []
     for number, line in enumerate(lines, 1):
         cost = costs.get(line.id)
         if cost is None or cost.floor_rate is None or cost.ceiling_rate is None:
-            raise Conflict(f"Set the lowest and highest rate for item {number} first.")
+            raise Conflict(f"Set your lowest and highest rate for item {number} first.")
         if rates[line.id] < cost.floor_rate:
             outside.append(f"item {number} is below your lowest rate")
         elif rates[line.id] > cost.ceiling_rate:
@@ -281,7 +286,7 @@ def approve(bid_id: int, version_id: int, body: ApproveIn, user: Decider, _: Cos
             db, user, bid, "rate.override", body.override_reason, True,
             version=version.version_no, outside=outside,
         )  # fmt: skip
-    _notify(db, bid, {bid.owner_id, version.created_by}, f"{bid.bid_number}: the rate was approved.", user)
+    _notify(db, bid, {bid.owner_id, version.created_by}, f"{bid.bid_number}: the price was approved.", user)
     db.commit()
     return _rates_out(db, bid)
 
@@ -300,64 +305,10 @@ def reject(bid_id: int, version_id: int, body: RejectIn, user: Decider, db: Db) 
     version.decision, version.decider, version.decided_at = "rejected", user, utcnow()
     version.decision_note = body.reason
     _log(db, user, bid, "rate.rejected", body.reason, version=version.version_no)
-    message = f"{bid.bid_number}: new rates are needed. See the Rate tab."
+    message = f"{bid.bid_number}: a new price is needed."
     _notify(db, bid, {bid.owner_id, version.created_by}, message, user)
     db.commit()
     return _rates_out(db, bid)
-
-
-class RateRow(BaseModel):
-    bid_id: int
-    bid_number: str
-    title: str | None
-    organisation: str | None
-    status: str
-    closes_at: datetime | None
-    is_mock: bool
-    estimated_value: Decimal | None
-    documents_ready: bool
-    catalogue_ready: bool
-    version_no: int | None
-    total: Decimal | None
-    decision: str | None
-
-
-def _decision(bid: Bid, version: RateVersion | None) -> str | None:
-    if bid.rate_approved_at:
-        return "approved"
-    # An approval that was undone by a send-back is waiting again.
-    return "rejected" if version and version.decision == "rejected" else None
-
-
-@router.get("/rates")
-def all_rates(user: Viewer, db: Db) -> list[RateRow]:
-    """Every bid between go approval and submission, soonest deadline first."""
-    newest = select(func.max(RateVersion.id)).group_by(RateVersion.bid_id)
-    rows = db.execute(
-        select(Bid, RateVersion)
-        .outerjoin(RateVersion, (RateVersion.bid_id == Bid.id) & RateVersion.id.in_(newest))
-        .where(Bid.company_id == user.company_id, Bid.status.in_(workflow.APPROVED), not_hidden())
-        .order_by(Bid.closes_at.asc().nulls_last(), Bid.id)
-        .limit(500)
-    )
-    return [
-        RateRow(
-            bid_id=b.id,
-            **{
-                k: getattr(b, k)
-                for k in (
-                    "bid_number", "title", "organisation", "status", "closes_at", "is_mock",
-                    "estimated_value",
-                )
-            },
-            documents_ready=b.documents_ready_at is not None,
-            catalogue_ready=b.catalogue_ready_at is not None,
-            version_no=v.version_no if v else None,
-            total=v.total if v else None,
-            decision=_decision(b, v),
-        )
-        for b, v in rows
-    ]  # fmt: skip
 
 
 # --- cost and limits: only with VIEW_COSTS ----------------------------------------------------------
@@ -560,7 +511,7 @@ class CostsIn(BaseModel):
 def save_costs(bid_id: int, body: CostsIn, user: Coster, db: Db) -> CostsOut:
     bid = lock_bid(db, user.company_id, bid_id)
     if bid.rate_approved_at is not None:
-        raise Conflict("The rate is already approved. Send the bid back before you change its costs.")
+        raise Conflict("The price is already approved. Send the bid back before you change its costs.")
     lines = {ln.id: ln for ln in lines_of(db, bid.id)}
     if {b.line_id for b in body.lines} != set(lines) or len(body.lines) != len(lines):
         raise Conflict("The items of this bid changed. Refresh and enter the costs again.")

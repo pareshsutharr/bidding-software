@@ -29,7 +29,7 @@ export default function AlertsPage() {
     <div className="max-w-3xl">
       <PageHeader title="My alerts" description="Every alert is shown in the app, under the bell at the top." />
       <div className="mb-4 space-y-1 text-muted-foreground empty:hidden">
-        {Object.keys(channels).length === 0 && <p className="text-amber-800">Alerts by email are not set up yet. An admin can see how under Settings, Alerts.</p>}
+        {Object.keys(channels).length === 0 && <p className="text-amber-800">Alerts by email are not set up yet. An admin can see how under Settings, Email.</p>}
         {Object.keys(channels).length > 0 && !reachable && <p className="text-amber-800">{address} is a demo address, so no email is sent to it.</p>}
         {outside.length > 0 && <p>Choose which ones are also sent to {address}. Alerts that come close together arrive in one email.</p>}
       </div>

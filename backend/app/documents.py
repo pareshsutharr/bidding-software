@@ -13,9 +13,10 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app import audit
 from app.db import utcnow
 from app.doctypes import DOC_TYPES
-from app.errors import AppError
+from app.errors import AppError, Conflict
 from app.models import (
     Bid,
     BidRequirement,
@@ -62,6 +63,7 @@ class Match:
     note: str
     links: list[RequirementDocument] = field(default_factory=list)
     suggestion: CompanyDocument | None = None
+    sure: bool = False  # the same kind of paper and still valid, so one look is enough
 
     @property
     def done(self) -> bool:
@@ -88,8 +90,9 @@ def _words(text: str) -> set[str]:
 
 def suggest(
     requirement: BidRequirement, bid: Bid, library: list[CompanyDocument]
-) -> tuple[CompanyDocument, str] | None:
-    """The library document that most likely answers this, with the reason. A person must confirm it."""
+) -> tuple[CompanyDocument, str, bool] | None:
+    """The library document that most likely answers this, the reason, and whether nothing speaks against
+    it. A person must confirm it in any case."""
     options = []
     products = _words(f"{bid.title or ''} {bid.category or ''}") - _words(requirement.name)
     for document in library:
@@ -97,13 +100,14 @@ def suggest(
             continue
         product = len(products & _words(document.title))
         name = _alike(requirement.name, document.title)
+        sure = False
         if document.doc_type == requirement.doc_type and requirement.doc_type not in BROAD:
             if requirement.doc_type == "office_proof" and bid.state:
                 if (document.state or "").casefold() != bid.state.casefold():
                     continue
-            why = f"Same kind: {DOC_TYPES[document.doc_type].label}"
+            why, sure = f"Same kind: {DOC_TYPES[document.doc_type].label}", True
             if document.doc_type == "oem_authorisation" and not product:
-                why += ". Check that it covers this product"
+                why, sure = f"{why}. Check that it covers this product", False
         elif document.doc_type == requirement.doc_type and requirement.doc_type in (
             "experience",
             "past_performance",
@@ -115,11 +119,12 @@ def suggest(
             continue
         current = expiry_state(document, needed_until(bid)) != "expired"
         # The right product comes before a valid date: a sofa letter is no use for towels.
-        options.append(((document.bid_id == bid.id, product, current, name, document.id), document, why))
+        rank = (document.bid_id == bid.id, product, current, name, document.id)
+        options.append((rank, document, why, sure and current))
     if not options:
         return None
-    _, document, why = max(options, key=lambda o: o[0])
-    return document, why
+    _, document, why, sure = max(options, key=lambda o: o[0])
+    return document, why, sure
 
 
 def match(requirement: BidRequirement, bid: Bid, library: list[CompanyDocument]) -> Match:
@@ -128,7 +133,7 @@ def match(requirement: BidRequirement, bid: Bid, library: list[CompanyDocument])
     links = [link for link in requirement.links if link.document.archived_at is None]
     if not links:
         if found := suggest(requirement, bid, library):
-            return Match("confirm", found[1], suggestion=found[0])
+            return Match("confirm", found[1], suggestion=found[0], sure=found[2])
         return Match("missing", "No document in the library fits")
     if changed := [link for link in links if link.version_no != link.document.version_no]:
         return Match(
@@ -199,6 +204,48 @@ def fingerprint(rows: list[tuple[BidRequirement, Match]]) -> str:
 def open_items(rows: list[tuple[BidRequirement, Match]]) -> list[str]:
     """What stops a package from being made: compulsory documents not settled, or any unsettled choice."""
     return [r.name for r, m in rows if not m.done and (r.mandatory or m.links)]
+
+
+def ready_to_pack(rows: list[tuple[BidRequirement, Match]]) -> bool:
+    return not open_items(rows) and any(m.status == "available" for _, m in rows)
+
+
+def latest_package(db: Session, bid_id: int) -> SubmissionPackage | None:
+    return db.scalar(
+        select(SubmissionPackage)
+        .where(SubmissionPackage.bid_id == bid_id)
+        .order_by(SubmissionPackage.version_no.desc())
+        .limit(1)
+    )
+
+
+def still_current(package: SubmissionPackage, rows: list[tuple[BidRequirement, Match]]) -> bool:
+    return package.fingerprint == fingerprint(rows) and not open_items(rows)
+
+
+def finish_papers(db: Session, bid: Bid, user: User) -> None:
+    """Join the confirmed papers into the package. If the last package is still right, say so again.
+    The caller holds the lock on the bid and commits."""
+    rows = check(db, [bid])[bid.id]
+    if not rows:
+        raise Conflict("This bid has no requirements yet. Read its PDF or add them by hand.")
+    if waiting := open_items(rows):
+        raise Conflict(f"Not settled yet: {', '.join(waiting[:5])}{' and more' if len(waiting) > 5 else ''}.")
+    if not ready_to_pack(rows):
+        raise Conflict("There is no confirmed document to put in a package.")
+    last = latest_package(db, bid.id)
+    if last and still_current(last, rows):
+        if bid.documents_ready_at is not None:
+            raise Conflict(f"Nothing has changed since version {last.version_no}.")
+        # The bid was sent back or its terms changed. The person confirms the same papers again.
+        action, details = "bid.package_confirmed", {"version": last.version_no}
+    else:
+        package = build_package(db, bid, rows, user, last.version_no + 1 if last else 1)
+        action, details = "bid.package_made", {"version": package.version_no, "pages": package.pages}
+    bid.documents_ready_at = utcnow()
+    audit.record(
+        db, company_id=bid.company_id, actor_id=user.id, action=action, bid_id=bid.id, details=details
+    )
 
 
 MAX_SECTION = 150 * 1024 * 1024  # joining holds a whole section in memory

@@ -18,20 +18,29 @@ from starlette.datastructures import UploadFile
 from app import audit
 from app.bids import lock_bid
 from app.catalogue import (
+    MAX_LINES,
+    Listed,
+    Quantity,
     Result,
+    add_lines,
     bid_facts,
     compare,
+    details_of,
     fingerprint,
     item_changed,
     line_state,
     lines_of,
+    list_warnings,
+    listed_items,
     suggest,
 )
 from app.db import get_db, utcnow
-from app.details import PDF
+from app.details import APIFY, PDF
 from app.errors import AppError, Conflict, NotFound
-from app.models import Bid, BidLine, BidSourceDetails, CatalogueCost, CatalogueItem, User
+from app.flow import CAN_MATCH, lines_changed
+from app.models import Bid, BidLine, CatalogueCost, CatalogueItem, User
 from app.permissions import Permission, permissions_for
+from app.reading import squash
 from app.routes.documents import read_upload, uploaded
 from app.routes.uploads import CSV, detect_type  # noqa: I001
 from app.routes.uploads import PDF as PDF_FILE
@@ -44,11 +53,8 @@ Worker = Annotated[User, Depends(require(Permission.WORK_BIDS))]
 Coster = Annotated[User, Depends(require(Permission.VIEW_COSTS))]
 Db = Annotated[Session, Depends(get_db)]
 MAX_ROWS = 10_000
-MAX_LINES = 300
-CAN_MATCH = ("SHORTLISTED", "GO_PENDING", "PREPARING", "RATE_PENDING")
 Gst = Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 Money = Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=2)]
-Quantity = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=3)]
 
 
 def tidy(value: Any) -> Any:
@@ -450,15 +456,10 @@ class LinesOut(BaseModel):
     lines: list[LineOut]
     editable: bool
     ready: bool  # a person has said the catalogue match is complete
-    pdf_items: int
+    listed: int  # how many items the buyer's own list has
+    listed_in: Literal["pdf", "apify"] | None
+    unread_pdf: str | None  # its address on GeM. The specifications are only there until the app has read it
     warnings: list[str]
-
-
-def _pdf_items(db: Session, bid_id: int) -> list[dict[str, Any]]:
-    data = db.scalar(
-        select(BidSourceDetails.data).where(BidSourceDetails.bid_id == bid_id, BidSourceDetails.source == PDF)
-    )
-    return (data or {}).get("boq") or []
 
 
 def _bid(db: Session, user: User, bid_id: int) -> Bid:
@@ -469,20 +470,11 @@ def _bid(db: Session, user: User, bid_id: int) -> Bid:
 
 
 def _lines_out(db: Session, bid: Bid) -> LinesOut:
-    lines, pdf = lines_of(db, bid.id), _pdf_items(db, bid.id)
+    lines, details = lines_of(db, bid.id), details_of(db, bid.id)
+    listed = Listed.best(details)
     names = dict(
         db.execute(select(User.id, User.name).where(User.id.in_({ln.confirmed_by for ln in lines}))).all()
     )
-    warnings = []
-    known = [ln.quantity for ln in lines if ln.quantity is not None]
-    if lines and len(known) == len(lines) and bid.quantity is not None and sum(known) != bid.quantity:
-        warnings.append(
-            f"The items add up to {sum(known).normalize():f}, but the bid's quantity is "
-            f"{bid.quantity.normalize():f}. Check them against the PDF."
-        )
-    from_pdf = sum(ln.source == "pdf" for ln in lines)
-    if from_pdf and pdf and from_pdf != len(pdf):
-        warnings.append(f"The PDF lists {len(pdf)} items, but {from_pdf} of them are here.")
     return LinesOut(
         lines=[
             LineOut(
@@ -502,8 +494,10 @@ def _lines_out(db: Session, bid: Bid) -> LinesOut:
         ],
         editable=bid.status in CAN_MATCH,
         ready=bid.catalogue_ready_at is not None,
-        pdf_items=len(pdf),
-        warnings=warnings,
+        listed=len(listed.rows),
+        listed_in=listed.source,
+        unread_pdf=None if PDF in details else (details.get(APIFY) or {}).get("document_url"),
+        warnings=list_warnings(bid, lines, listed),
     )
 
 
@@ -516,7 +510,7 @@ def _lock(db: Session, user: User, bid_id: int) -> Bid:
     bid = lock_bid(db, user.company_id, bid_id)
     if bid.status not in CAN_MATCH:
         if bid.status == "NEW":
-            raise Conflict("Shortlist this bid first.")
+            raise Conflict("Accept this bid first.")
         raise Conflict("The items cannot be changed at this stage. A manager can send the bid back.")
     return bid
 
@@ -526,44 +520,26 @@ def _changed(bid: Bid) -> None:
 
 
 class StartIn(BaseModel):
-    from_: Literal["pdf", "tender"] = Field(alias="from")
+    from_: Literal["list", "tender"] = Field(alias="from")
 
 
 @router.post("/bids/{bid_id}/lines/start", status_code=201)
 def start_lines(bid_id: int, body: StartIn, user: Worker, db: Db) -> LinesOut:
-    """Fill an empty list from what the reader found in the PDF, or with the bid's own item."""
+    """Fill an empty list with the buyer's own list, or with the title of the bid."""
     bid = _lock(db, user, bid_id)
     if lines_of(db, bid.id):
         raise Conflict("This bid already has a list of items.")
     if body.from_ == "tender":
         if not bid.title:
             raise Conflict("The bid's item is not known yet. Add it by hand.")
-        rows = [{"title": bid.title, "quantity": bid.quantity}]
+        rows, source = [{"title": bid.title, "quantity": bid.quantity}], None
     else:
-        rows = _pdf_items(db, bid.id)[:MAX_LINES]
+        listed = listed_items(db, bid.id)
+        rows, source = listed.rows[:MAX_LINES], listed.source
         if not rows:
-            raise Conflict("No items were found in the PDF. Add them by hand.")
-    for row in rows:
-        quantity = None
-        try:  # what the reader wrote is only text until it proves to be a number
-            quantity = LineIn(title="ok", quantity=parse_number(row.get("quantity"))).quantity
-        except ValidationError:
-            pass
-        title = row.get("title") or row.get("description") or "Item not named"
-        db.add(
-            BidLine(
-                company_id=bid.company_id,
-                bid_id=bid.id,
-                title=title[:500],
-                description=row.get("description") if row.get("title") else None,
-                quantity=quantity,
-                unit=(row.get("unit") or "")[:60] or None,
-                specs=[s for s in row.get("specs") or [] if s.get("name") and s.get("value")][:100],
-                source="pdf" if body.from_ == "pdf" else "manual",
-            )
-        )
-    _changed(bid)
-    _log(db, user, "line.started", bid.id, items=len(rows), source=body.from_)
+            raise Conflict("The app has no list of the items. Add them by hand.")
+    add_lines(db, bid, rows, source or "manual")
+    _log(db, user, "line.started", bid.id, items=len(rows), source=source or "tender")
     db.commit()
     return _lines_out(db, bid)
 
@@ -693,18 +669,102 @@ def confirm_line(line_id: int, body: ConfirmIn, user: Worker, db: Db) -> LinesOu
     differences = [r["name"] for r in rows if r["result"] in ("deviates", "unknown")]
     if differences and not body.note:
         raise AppError(f"Write why this is acceptable: {', '.join(differences[:5])}.")
-    line.item_id, line.item_fingerprint = item.id, body.fingerprint
-    line.quantity, line.comparison, line.note = body.quantity, rows, body.note
-    line.gst_percent = body.gst_percent if body.gst_percent is not None else item.gst_percent
-    line.confirmed_by, line.confirmed_at = user.id, utcnow()
-    _changed(bid)
-    _log(
-        db, user, "line.confirmed", bid.id,
-        title=line.title, product=item.name, code=item.code, differences=differences, note=body.note,
-    )  # fmt: skip
+    gst = body.gst_percent if body.gst_percent is not None else item.gst_percent
+    _confirm(db, user, bid, line, item, rows, body.quantity, gst, body.note)
+    lines_changed(db, bid, user, lines_of(db, bid.id))
     db.commit()
     db.refresh(line)
     return _lines_out(db, bid)
+
+
+def _confirm(
+    db: Session,
+    user: User,
+    bid: Bid,
+    line: BidLine,
+    item: CatalogueItem,
+    rows: list[dict[str, Any]],
+    quantity: Decimal,
+    gst: Decimal | None,
+    note: str | None,
+) -> None:
+    line.item, line.item_fingerprint = item, fingerprint(item)
+    line.quantity, line.comparison, line.note, line.gst_percent = quantity, rows, note, gst
+    line.confirmed_by, line.confirmed_at = user.id, utcnow()
+    _changed(bid)
+    differences = [r["name"] for r in rows if r["result"] in ("deviates", "unknown")]
+    _log(
+        db, user, "line.confirmed", bid.id,
+        title=line.title, product=item.name, code=item.code, differences=differences, note=note,
+    )  # fmt: skip
+    db.flush()
+
+
+class AsAskedLine(BaseModel):
+    line_id: int
+    quantity: Quantity  # typed or accepted by the person, as in ConfirmIn
+    gst_percent: Gst | None = None
+
+
+class AsAskedIn(BaseModel):
+    lines: list[AsAskedLine] = Field(min_length=1, max_length=MAX_LINES)
+
+
+@router.post("/bids/{bid_id}/lines/as-asked")
+def supply_as_asked(bid_id: int, body: AsAskedIn, user: Worker, db: Db) -> LinesOut:
+    """A person says: we supply these exactly as the buyer asks. Each one becomes a product of ours with the
+    buyer's specifications, so that it is suggested the next time."""
+    bid = _lock(db, user, bid_id)
+    lines = {ln.id: ln for ln in lines_of(db, bid.id)}
+    brand = _brand_asked(db, bid)
+    for given in body.lines:
+        line = lines.get(given.line_id)
+        if line is None:
+            raise Conflict("The items changed while you were looking. Refresh and check them again.")
+        named = brand or next(
+            (s["value"] for s in line.specs if squash(s["name"]) in ("brand", "make")), None
+        )
+        if named:
+            raise Conflict(
+                f"'{line.title[:80]}': the buyer asks for the brand {named}. Choose a product for it."
+            )
+        rows = [
+            {
+                "name": s["name"], "required": s["value"], "offered": s["value"], "result": "meets",
+                "why": "We supply it as asked",
+            }
+            for s in line.specs
+        ]  # fmt: skip
+        item = _own_product(db, user, bid, line)
+        gst = given.gst_percent if given.gst_percent is not None else item.gst_percent
+        _confirm(db, user, bid, line, item, rows, given.quantity, gst, None)
+    lines_changed(db, bid, user, list(lines.values()))
+    db.commit()
+    db.expire_all()
+    return _lines_out(db, bid)
+
+
+def _own_product(db: Session, user: User, bid: Bid, line: BidLine) -> CatalogueItem:
+    """The product with this very name and these specifications, made now if there is none."""
+    name, specs = line.title[:300], [s for s in line.specs if not about_money(s["name"])]
+    same = select(CatalogueItem).where(
+        CatalogueItem.company_id == user.company_id,
+        CatalogueItem.archived_at.is_(None),
+        CatalogueItem.name == name,
+        CatalogueItem.specs == specs,
+    )
+    if known := db.scalar(same.order_by(CatalogueItem.id).limit(1).with_for_update()):
+        return known
+    number = 1 + (db.scalar(select(func.count()).where(CatalogueItem.company_id == user.company_id)) or 0)
+    while _by_code(db, user, code := f"P-{number:04d}") is not None:
+        number += 1
+    values = ItemIn(
+        code=code, name=name, category=(bid.category or "")[:200] or None, unit=(line.unit or "")[:30] or None
+    )
+    _save(db, user, None, values.model_dump() | {"specs": specs})
+    item = _by_code(db, user, code)
+    assert item is not None  # noqa: S101
+    return item
 
 
 @router.post("/bids/{bid_id}/catalogue/complete")

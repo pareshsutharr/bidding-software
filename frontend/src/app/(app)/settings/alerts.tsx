@@ -51,7 +51,7 @@ export function Alerts() {
           </ul>
         </Section>
       )}
-      <p className="text-muted-foreground">Each person chooses their own emails under their name, My alerts. Mock tenders are never emailed.</p>
+      <p className="text-muted-foreground">Each person chooses their own emails under Settings, My alerts. Mock bids are never emailed.</p>
     </div>
   );
 }

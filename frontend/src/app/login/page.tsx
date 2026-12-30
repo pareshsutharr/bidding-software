@@ -6,9 +6,9 @@ import { LoginForm } from "./login-form";
 export const metadata: Metadata = { title: "Log in" };
 
 const POINTS = [
-  [Inbox, "Every tender in one inbox", "Matched to your keywords and scored against your company profile."],
-  [FileCheck2, "Documents ready before the deadline", "See what is missing, and make the submission package from papers you confirmed."],
-  [IndianRupee, "Rates approved by the right person", "Costs and limits stay with managers. Every decision is recorded."],
+  [Inbox, "The right bids first", "Matched to your keywords and scored for your company."],
+  [FileCheck2, "Papers ready before the deadline", "The app finds your papers for each bid and shows what is missing."],
+  [IndianRupee, "One clear next step", "From new bid to result, the app says what to do now."],
 ] as const;
 
 export default function LoginPage() {

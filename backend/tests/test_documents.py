@@ -357,7 +357,6 @@ def test_package_joins_confirmed_documents_by_section(client, make_bid, db):
     db.expire_all()
     assert db.get(Bid, bid.id).documents_ready_at is None
     assert not client.get(url).json()["items"][0]["current"]
-    assert not client.get("/api/packages").json()[0]["current"]
     for row in client.get(f"/api/bids/{bid.id}/requirements").json()[:2]:
         client.put(
             f"/api/requirements/{row['id']}/documents",

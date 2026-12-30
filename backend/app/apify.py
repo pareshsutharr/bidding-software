@@ -9,7 +9,7 @@ keyword gave before, so a later press brings, and costs, only new and changed bi
 import hashlib
 import logging
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from typing import Any, Literal
 
@@ -40,6 +40,7 @@ MOST_BIDS = 750  # for one keyword. The tool gives no more than this with detail
 PAGE = 50
 RUN_TIMEOUT = timedelta(hours=1)
 SAME_WORD_AFTER = timedelta(minutes=15)
+DAILY_HOUR = 8  # in India
 KEEP_TRYING = timedelta(days=2)  # when Apify does not answer: what a run found is paid for, so do not lose it
 # What the tool charged on 28 Dec 2026, for a first idea of the cost. The real one comes from Apify later.
 START_COST, BID_COST, DETAILS_COST = Decimal("0.005"), Decimal("0.001"), Decimal("0.003")
@@ -91,6 +92,10 @@ class Config(BaseModel):
     fresh: dict[str, int] = Field(default_factory=dict)  # how often a keyword had to start from nothing
     unsettled: list[int] = Field(default_factory=list)  # runs whose real cost is not known yet
     fetch: Fetch | None = None
+    daily: bool = False  # press the button by itself every morning. Off until an admin turns it on
+    daily_by: int | None = None
+    daily_on: date | None = None  # the last day it was done
+    daily_problem: str = ""  # why it could not start that day
 
 
 def make_gateway() -> Gateway:
@@ -106,7 +111,7 @@ def not_ready(source: DataSource | None) -> str | None:
     if not connected():
         return "The Apify token is missing. Put it after APIFY_TOKEN= in the .env file, then restart the app."
     if source is not None and not source.enabled:
-        return "An admin has turned this off in Settings, Bid sources."
+        return "An admin has turned this off in Settings, Fetching bids."
     return None
 
 
@@ -147,6 +152,20 @@ def change(db: Session, admin: User, enabled: bool, daily: Decimal, monthly: Dec
     )
 
 
+def set_daily(db: Session, admin: User, on: bool) -> None:
+    source, config = _lock(db, admin.company_id)
+    now = utcnow().astimezone(IST)
+    # Turned on after this hour, it begins tomorrow: the switch itself never spends money.
+    done = now.date() if on and now.hour >= DAILY_HOUR else None
+    _write(
+        source,
+        config.model_copy(update={"daily": on, "daily_by": admin.id, "daily_on": done, "daily_problem": ""}),
+    )
+    audit.record(
+        db, company_id=admin.company_id, actor_id=admin.id, action="gem.daily_changed", details={"on": on}
+    )
+
+
 def spent(db: Session, company_id: int) -> tuple[Decimal, Decimal]:
     """Today's and this month's spending in IST. A run without a known cost counts at its maximum."""
     day = utcnow().astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -167,7 +186,7 @@ def room(db: Session, company_id: int, config: Config) -> tuple[Decimal, str]:
 
 
 def _limit_reached(when: str) -> str:
-    return f"The Apify spending limit for {when} is reached. An admin can change it in Settings, Bid sources."
+    return f"The Apify limit for {when} is reached. An admin can change it in Settings, Fetching bids."
 
 
 def active_words(db: Session, company_id: int) -> dict[str, dict[str, Any]]:
@@ -226,6 +245,35 @@ def stop(db: Session, user: User) -> None:
 
 
 # --- the worker ---------------------------------------------------------------------------------------
+
+
+def start_daily(db: Session) -> int:
+    """Presses the button once a day, if an admin asked for that. If this computer was off in the morning,
+    it is done as soon as the app runs again that day. All limits hold as for a person."""
+    now = utcnow().astimezone(IST)
+    if now.hour < DAILY_HOUR:
+        return 0
+    wanted = select(DataSource.company_id).where(
+        DataSource.kind == KIND, DataSource.enabled, DataSource.config["daily"].astext == "true"
+    )
+    companies, started = list(db.scalars(wanted)), 0
+    for company_id in companies:
+        source, config = _lock(db, company_id)
+        user = db.get(User, config.daily_by) if config.daily_by else None
+        if not config.daily or config.daily_on == now.date() or user is None:
+            db.commit()
+            continue
+        _write(source, config.model_copy(update={"daily_on": now.date(), "daily_problem": ""}))
+        db.commit()
+        try:
+            start(db, user)
+            started += 1
+        except Conflict as exc:
+            db.rollback()
+            source, config = _lock(db, company_id)
+            _write(source, config.model_copy(update={"daily_problem": exc.message}))
+        db.commit()
+    return started
 
 
 def advance(db: Session) -> bool:

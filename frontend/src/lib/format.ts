@@ -51,10 +51,19 @@ export function totalOf(rows: { quantity: string | null; rate: string }[]): stri
   return `${paise / BigInt(100)}.${String(paise % BigInt(100)).padStart(2, "0")}`;
 }
 
+/** Compares two amounts without rounding. False if one of them is not an amount. */
+export function isMore(a: string, b: string): boolean {
+  const [x, y] = [scaled(a, 2), scaled(b, 2)];
+  return x !== null && y !== null && x > y;
+}
+/** Whether two amounts are the same, so 100 and 100.00 are. */
+export const isSame = (a: string, b: string) => scaled(a, 2) !== null && scaled(a, 2) === scaled(b, 2);
+
 const STATUS_LABELS: Record<string, string> = {
-  GO_PENDING: "Awaiting go decision",
-  RATE_PENDING: "Awaiting rate approval",
-  FILTERED_OUT: "Excluded",
+  SHORTLISTED: "Accepted",
+  GO_PENDING: "Waiting for approval",
+  RATE_PENDING: "Price waiting for approval",
+  FILTERED_OUT: "Not for us",
 };
 export const formatStatus = (status: string) => {
   if (STATUS_LABELS[status]) return STATUS_LABELS[status];

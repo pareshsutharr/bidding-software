@@ -134,7 +134,7 @@ def score_bid(
         ),
         "category": ours,
         "location": _location(bid, profile),
-        "turnover": _at_least(profile.yearly_turnover, facts.get("minimum_turnover"), "turnover", "₹"),
+        "turnover": _at_least(profile.yearly_turnover, facts.get("minimum_turnover"), "turnover", True),
         "experience": _at_least(profile.experience_years, facts.get("experience_years"), "experience"),
         "eligibility": _oem(facts, profile),
         "delivery": _delivery(facts, profile),
@@ -190,13 +190,22 @@ def _location(bid: Bid, profile: Profile) -> Check:
     return ("yes" if served else "no"), bid.state
 
 
-def _at_least(ours: Any, needed: Any, what: str, sign: str = "") -> Check:
+def rupees(amount: Decimal) -> str:
+    """₹17,00,000: the last three digits, then groups of two."""
+    whole, dot, part = f"{amount:f}".partition(".")
+    head, tail = whole[:-3], whole[-3:]
+    head = re.sub(r"(?<=\d)(?=(\d\d)+$)", ",", head)
+    return "₹" + (f"{head},{tail}" if head else tail) + (dot + part if part.strip("0") else "")
+
+
+def _at_least(ours: Any, needed: Any, what: str, money: bool = False) -> Check:
     if needed is None:
         return "unknown", f"The bid's {what} requirement is not known"
     if ours is None:
         return "unknown", f"Our {what} is not entered in the company profile"
     need, have = Decimal(str(needed)), Decimal(str(ours))
-    return ("yes" if have >= need else "no"), f"Needs {sign}{need:f}, we have {sign}{have:f}"
+    text = [rupees(n) if money else f"{n:f}" for n in (need, have)]
+    return ("yes" if have >= need else "no"), f"Needs {text[0]}, we have {text[1]}"
 
 
 def _oem(facts: dict[str, Any], profile: Profile) -> Check:
@@ -234,7 +243,7 @@ def _emd(bid: Bid, facts: dict[str, Any], profile: Profile) -> Check:
         return "yes", "MSE exemption is available. Check the bid's exemption terms"
     if profile.max_emd is None:
         return "unknown", "Our EMD limit is not entered in the company profile"
-    return ("yes" if bid.emd_amount <= profile.max_emd else "no"), f"EMD ₹{bid.emd_amount:f}"
+    return ("yes" if bid.emd_amount <= profile.max_emd else "no"), f"EMD {rupees(bid.emd_amount)}"
 
 
 # Tenders with nothing but our own products come first, even when missing terms keep their score low.

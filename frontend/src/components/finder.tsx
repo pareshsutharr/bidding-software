@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 type Option = { key: string; href: string; body: React.ReactNode };
 
-/** The box at the top of every page. Enter lists all tenders that fit; the arrow keys choose one, or a page of the app. */
+/** The box at the top of every page. Enter lists all bids that fit; the arrow keys choose one, or a page of the app. */
 export function Finder({ pages }: { pages: { href: string; label: string; icon: LucideIcon }[] }) {
   const router = useRouter();
   const box = useRef<HTMLInputElement>(null);
@@ -61,7 +61,7 @@ export function Finder({ pages }: { pages: { href: string; label: string; icon: 
         </>
       ),
     })),
-    ...(ready && total > 0 ? [{ key: "all", href: all, body: <><span className="flex-1 text-primary">See all {formatNumber(total)} {total === 1 ? "tender" : "tenders"} for “{words}”</span><ArrowRight aria-hidden className="size-4 text-primary" /></> }] : []),
+    ...(ready && total > 0 ? [{ key: "all", href: all, body: <><span className="flex-1 text-primary">See all {formatNumber(total)} {total === 1 ? "bid" : "bids"} for “{words}”</span><ArrowRight aria-hidden className="size-4 text-primary" /></> }] : []),
   ];
   const shown = open && !!words;
   const go = (href: string) => {
@@ -78,13 +78,13 @@ export function Finder({ pages }: { pages: { href: string; label: string; icon: 
       <input
         ref={box}
         role="combobox"
-        aria-label="Find a tender or page"
+        aria-label="Find a bid or page"
         aria-expanded={shown}
         aria-controls="finder-list"
         aria-autocomplete="list"
         aria-activedescendant={shown && options[at] ? `finder-${at}` : undefined}
         autoComplete="off"
-        placeholder="Find a tender or page"
+        placeholder="Find a bid or page"
         maxLength={200}
         className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-base outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:bg-card focus-visible:ring-3 focus-visible:ring-ring/50 sm:pr-16 md:text-sm"
         value={text}
@@ -115,12 +115,12 @@ export function Finder({ pages }: { pages: { href: string; label: string; icon: 
       {shown && (
         // Keeps the box focused while an option is pressed.
         <div onMouseDown={(e) => e.preventDefault()} className="panel absolute inset-x-0 top-full z-30 mt-2 max-h-[70dvh] overflow-y-auto p-1.5 shadow-lg max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0">
-          <ul id="finder-list" role="listbox" aria-label="Tenders and pages found">
+          <ul id="finder-list" role="listbox" aria-label="Bids and pages found">
             {options.map((o, i) => (
               <li key={o.key} id={`finder-${i}`} role="option" aria-selected={i === at} onMouseEnter={() => setAt(i)} onClick={() => go(o.href)} className={cn("flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2", i === at && "bg-accent")}>{o.body}</li>
             ))}
           </ul>
-          {options.length === 0 && <p role="status" className="px-3 py-3 text-muted-foreground">{found.isError ? "The search did not work. Press Enter to try the full list." : !ready ? "Keep typing…" : found.isFetching ? "Searching…" : "No tender or page fits."}</p>}
+          {options.length === 0 && <p role="status" className="px-3 py-3 text-muted-foreground">{found.isError ? "The search did not work. Press Enter to try the full list." : !ready ? "Keep typing…" : found.isFetching ? "Searching…" : "No bid or page fits."}</p>}
         </div>
       )}
     </div>

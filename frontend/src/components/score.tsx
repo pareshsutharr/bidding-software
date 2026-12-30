@@ -16,7 +16,7 @@ export function ScoreBadge({ total, level }: { total: number | null; level: stri
   );
 }
 
-/** Explains why a tender stands above others with more points. */
+/** Explains why a bid stands above others with more points. */
 export function OursBadge({ show }: { show: boolean }) {
   return show ? <Chip tone="green">Only our products</Chip> : null;
 }

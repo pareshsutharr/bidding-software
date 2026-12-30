@@ -296,8 +296,10 @@ def test_no_cost_or_limit_ever_reaches_an_executive(ready, staff, boss, login, a
     paths = [
         f"bids/{bid.id}", f"bids/{bid.id}/lines", f"bids/{bid.id}/rates", f"bids/{bid.id}/packages",
         f"bids/{bid.id}/activity", f"bids/{bid.id}/requirements", f"bids/{bid.id}/source-details",
-        "bids", "rates", "catalogue", "past-prices", "notifications", "alerts/preferences", "reports",
-        "reports/tenders.csv", "today", "catalogue-template.csv", "deadlines", "reports/results",
+        f"bids/{bid.id}/flow", "work", "home",
+        "bids", "catalogue", "past-prices", "notifications", "alerts/preferences", "reports",
+        "reports/tenders.csv", "requirements", "requirements/missing-summary",
+        "catalogue-template.csv", "deadlines", "reports/results",
         "submissions?stage=ready",
         f"bids/{bid.id}/submission", f"bids/{bid.id}/result",
         f"lines/{line['id']}/suggestions", f"lines/{line['id']}/past-prices",

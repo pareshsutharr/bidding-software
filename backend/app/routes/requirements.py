@@ -15,24 +15,24 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
-from app import audit, jobs
+from app import audit, file_texts, flow, jobs
 from app.bid_files import GONE, removed_files
 from app.bids import MANUAL_EDIT, BidRecord, apply_record, attach_document, lock_bid, not_hidden
 from app.config import get_settings
 from app.db import get_db, utcnow
-from app.details import FACTS, PDF, correct_fact
+from app.details import FACTS, OCR, PDF, correct_fact
 from app.doctypes import DOC_TYPES
 from app.documents import (
     Match,
-    build_package,
     check,
     expiry_state,
-    fingerprint,
+    finish_papers,
     needed_until,
     open_items,
+    still_current,
 )
 from app.errors import AppError, Conflict, NotFound
 from app.gem_pdf import scan_file, scans
@@ -55,6 +55,7 @@ from app.pdfs import PDF as PDF_TYPE
 from app.pdfs import inspect, letter
 from app.permissions import Permission
 from app.reading import convert, queue_read, reads_today
+from app.routes.catalogue import about_money
 from app.routes.documents import TypeKey, add_document, read_upload, uploaded
 from app.security import require
 from app.storage import get_storage, store_original
@@ -93,6 +94,45 @@ class ReadOut(BaseModel):
     cost_usd: Decimal | None
     created_at: datetime
     finished_at: datetime | None
+
+
+class ScannedPage(BaseModel):
+    page: int
+    text: str
+    clear: bool  # False: OCR was not sure, so look at the page
+
+
+class ScannedFile(BaseModel):
+    """The words of the scanned pages of one file, read by OCR. A person checks them against the file."""
+
+    file_id: int
+    filename: str
+    waiting: bool
+    problem: str | None
+    pages: list[ScannedPage]
+    specs: list[dict[str, Any]]  # name, value, page
+
+
+@router.get("/bids/{bid_id}/scanned")
+def scanned(bid_id: int, user: Viewer, db: Db) -> list[ScannedFile]:
+    _bid(db, user, bid_id)
+    files = file_texts.of_bid(db, bid_id)
+    query = select(StoredFile.id, StoredFile.filename).where(StoredFile.id.in_(files))
+    names = {file_id: name for file_id, name in db.execute(query)}
+    out = []
+    for file_id, row in files.items():
+        pages = (row.scans if row else None) or []
+        problem = row.error if row and row.scans is None else None
+        if row and not pages and not problem:
+            continue  # every page has text of its own
+        specs = [s for s in file_texts.specs_in(pages) if not about_money(s["name"])]
+        out.append(
+            ScannedFile(
+                file_id=file_id, filename=names[file_id], waiting=row is None, problem=problem,
+                pages=[ScannedPage(**p) for p in pages], specs=specs,
+            )
+        )  # fmt: skip
+    return out
 
 
 class ReadsOut(BaseModel):
@@ -181,13 +221,14 @@ def save_fact(bid_id: int, key: str, body: FactIn, user: Worker, db: Db) -> None
 
 
 @router.post("/bids/{bid_id}/facts/{key}/use", status_code=204)
-def use_pdf_value(bid_id: int, key: str, user: Worker, db: Db) -> None:
-    """Put the PDF's value on the bid in place of a different one."""
+def use_pdf_value(bid_id: int, key: str, user: Worker, db: Db, source: Literal["pdf", "ocr"] = PDF) -> None:
+    """Put the PDF's value on the bid in place of a different one, or a value that OCR read from a scan."""
     bid = lock_bid(db, user.company_id, bid_id)
     column = FACTS[key][3] if key in FACTS else None
-    data = db.scalar(
-        select(BidSourceDetails.data).where(BidSourceDetails.bid_id == bid.id, BidSourceDetails.source == PDF)
+    pdf = select(BidSourceDetails.data).where(
+        BidSourceDetails.bid_id == bid.id, BidSourceDetails.source == PDF
     )
+    data = file_texts.bid_facts(db, bid.id) if source == OCR else db.scalar(pdf)
     if column is None or not data or data.get(key) is None:
         raise NotFound("The PDF gave no value for this.")
     value = data[key].casefold() if column == "bid_type" else data[key]
@@ -197,6 +238,8 @@ def use_pdf_value(bid_id: int, key: str, user: Worker, db: Db) -> None:
         raise AppError("The value from the PDF does not fit here. Enter it with Edit details.") from None
     page = data.get("evidence", {}).get(key, {}).get("page")
     reason = f"Taken from the bid PDF, page {page}" if page else "Taken from the bid PDF"
+    if source == OCR:
+        reason = f"Read by OCR from a scan, page {page}, and checked by a person"
     apply_record(db, company_id=bid.company_id, record=record, source=MANUAL_EDIT, actor=user, reason=reason)
     jobs.enqueue(db, "rescore", {}, dedupe_key="rescore")
     db.commit()
@@ -232,6 +275,7 @@ class RequirementOut(BaseModel):
     note: str
     documents: list[PaperOut]
     suggestion: PaperOut | None
+    sure: bool  # nothing speaks against the suggestion
 
 
 def _paper(document: CompanyDocument, bid: Bid) -> PaperOut:
@@ -263,6 +307,7 @@ def _requirement(row: BidRequirement, found: Match, bid: Bid, gone: set[int]) ->
         note=found.note,
         documents=[_paper(link.document, bid) for link in found.links],
         suggestion=_paper(found.suggestion, bid) if found.suggestion else None,
+        sure=found.sure,
     )  # fmt: skip
 
 
@@ -326,6 +371,7 @@ def update_requirement(
         setattr(row, key, value)
     if changes:
         _log(db, user, bid.id, "requirement.changed", name=row.name, changes=changes)
+    flow.papers_changed(db, bid, user)
     db.commit()
     return _of_bid(db, bid)
 
@@ -335,6 +381,7 @@ def delete_requirement(requirement_id: int, user: Worker, db: Db) -> list[Requir
     row, bid = _lock_requirement(db, user, requirement_id)
     _log(db, user, bid.id, "requirement.removed", name=row.name)
     db.delete(row)
+    flow.papers_changed(db, bid, user)
     db.commit()
     return _of_bid(db, bid)
 
@@ -382,8 +429,49 @@ def confirm_documents(requirement_id: int, body: LinksIn, user: Worker, db: Db) 
         raise AppError("One of these documents is no longer in the library. Refresh and choose again.")
     _link(db, row, [found[i] for i in wanted], user)
     _log(db, user, bid.id, "requirement.documents", name=row.name, documents=[found[i].title for i in wanted])
+    flow.papers_changed(db, bid, user)
     db.commit()
     db.expire_all()
+    return _of_bid(db, bid)
+
+
+class SeenPaper(BaseModel):
+    requirement_id: int
+    document_id: int
+    version_no: int  # the version that was on the screen
+
+
+class SeenIn(BaseModel):
+    items: list[SeenPaper] = Field(min_length=1, max_length=MAX_REQUIREMENTS)
+
+
+@router.post("/bids/{bid_id}/requirements/confirm")
+def confirm_suggestions(bid_id: int, body: SeenIn, user: Worker, db: Db) -> list[RequirementOut]:
+    """One press for all the suggested papers a person has looked at and ticked."""
+    bid = lock_bid(db, user.company_id, bid_id)
+    open_rows = {r.id: (r, m) for r, m in check(db, [bid])[bid.id] if m.status == "confirm"}
+    for seen in body.items:
+        row, found = open_rows.pop(seen.requirement_id, (None, None))
+        paper = found.suggestion if found else None
+        if (
+            row is None
+            or paper is None
+            or (paper.id, paper.version_no) != (seen.document_id, seen.version_no)
+        ):
+            raise Conflict("Something changed while you were looking. Check the papers again.")
+        link = next((k for k in row.links if k.document_id == paper.id), None)
+        if link:
+            link.version_no, link.confirmed_by, link.confirmed_at = paper.version_no, user.id, utcnow()
+        else:
+            row.links.append(
+                RequirementDocument(document_id=paper.id, version_no=paper.version_no, confirmed_by=user.id)
+            )
+        _log(db, user, bid.id, "requirement.documents", name=row.name, documents=[paper.title])
+    bid.documents_ready_at = None
+    db.flush()
+    db.expire_all()
+    flow.papers_changed(db, bid, user)
+    db.commit()
     return _of_bid(db, bid)
 
 
@@ -401,6 +489,7 @@ async def upload_for_requirement(
         current = [link.document for link in row.links if link.document.archived_at is None]
         _link(db, row, [*current, document], user)
         _log(db, user, bid.id, "requirement.documents", name=row.name, documents=[document.title])
+        flow.papers_changed(db, bid, user)
         db.commit()
         db.expire_all()
         return _of_bid(db, bid)
@@ -451,7 +540,7 @@ def all_requirements(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> RequirementPage:
-    """Soonest deadline first. "unsettled" is what the Missing Documents page shows."""
+    """Soonest deadline first. "unsettled" is what the Missing papers page shows."""
     bids = _working_on(db, user)
     found = check(db, bids)
     wanted = UNSETTLED if status == "unsettled" else (status,) if status else None
@@ -653,13 +742,6 @@ class PackageOut(BaseModel):
     current: bool  # false = requirements or documents changed after it was made
 
 
-class PackageRow(PackageOut):
-    bid_number: str
-    title: str | None
-    closes_at: datetime | None
-    is_mock: bool
-
-
 class BidPackages(BaseModel):
     ready: bool  # false although the package is current = someone must confirm it again
     required: int
@@ -682,10 +764,6 @@ def _package(package: SubmissionPackage, current: bool) -> dict[str, Any]:
     }
 
 
-def _still_current(package: SubmissionPackage, rows: list[tuple[BidRequirement, Match]]) -> bool:
-    return package.fingerprint == fingerprint(rows) and not open_items(rows)
-
-
 def _packages(db: Session, bid: Bid) -> BidPackages:
     rows = check(db, [bid])[bid.id]
     packages = db.scalars(
@@ -699,7 +777,7 @@ def _packages(db: Session, bid: Bid) -> BidPackages:
         done=sum(m.done for _, m in rows),
         open=open_items(rows),
         items=[
-            PackageOut(**_package(p, index == 0 and _still_current(p, rows)))
+            PackageOut(**_package(p, index == 0 and still_current(p, rows)))
             for index, p in enumerate(packages)
         ],
     )
@@ -713,61 +791,9 @@ def bid_packages(bid_id: int, user: Viewer, db: Db) -> BidPackages:
 @router.post("/bids/{bid_id}/packages", status_code=201)
 def make_package(bid_id: int, user: Worker, db: Db) -> BidPackages:
     bid = lock_bid(db, user.company_id, bid_id)
-    rows = check(db, [bid])[bid.id]
-    if not rows:
-        raise Conflict("This bid has no requirements yet. Read its PDF or add them by hand.")
-    if waiting := open_items(rows):
-        raise Conflict(f"Not settled yet: {', '.join(waiting[:5])}{' and more' if len(waiting) > 5 else ''}.")
-    if not any(m.status == "available" for _, m in rows):
-        raise Conflict("There is no confirmed document to put in a package.")
-    last = db.scalar(
-        select(SubmissionPackage)
-        .where(SubmissionPackage.bid_id == bid.id)
-        .order_by(SubmissionPackage.version_no.desc())
-        .limit(1)
-    )
-    if last and _still_current(last, rows):
-        if bid.documents_ready_at is None:
-            # The bid was sent back or its terms changed. The person confirms the same papers again.
-            bid.documents_ready_at = utcnow()
-            _log(db, user, bid.id, "bid.package_confirmed", version=last.version_no)
-            db.commit()
-            return _packages(db, bid)
-        raise Conflict(f"Nothing has changed since version {last.version_no}.")
-    package = build_package(db, bid, rows, user, last.version_no + 1 if last else 1)
-    bid.documents_ready_at = utcnow()
-    _log(db, user, bid.id, "bid.package_made", version=package.version_no, pages=package.pages)
+    finish_papers(db, bid, user)
     db.commit()
     return _packages(db, bid)
-
-
-@router.get("/packages")
-def all_packages(user: Viewer, db: Db) -> list[PackageRow]:
-    """The latest package of every bid."""
-    latest = (
-        select(func.max(SubmissionPackage.id))
-        .where(SubmissionPackage.company_id == user.company_id)
-        .group_by(SubmissionPackage.bid_id)
-    )
-    rows = db.execute(
-        select(SubmissionPackage, Bid)
-        .options(joinedload(SubmissionPackage.creator))
-        .join(Bid, Bid.id == SubmissionPackage.bid_id)
-        .where(SubmissionPackage.id.in_(latest), not_hidden())
-        .order_by(SubmissionPackage.id.desc())
-        .limit(500)
-    ).all()
-    found = check(db, [bid for _, bid in rows])
-    return [
-        PackageRow(
-            **_package(p, _still_current(p, found[bid.id])),
-            bid_number=bid.bid_number,
-            title=bid.title,
-            closes_at=bid.closes_at,
-            is_mock=bid.is_mock,
-        )
-        for p, bid in rows
-    ]
 
 
 def _own_package(db: Session, user: User, package_id: int) -> SubmissionPackage:

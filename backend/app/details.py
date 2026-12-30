@@ -17,11 +17,13 @@ MANUAL = "manual"
 GEM_LIST = "gem_list"
 APIFY = "apify"
 TENDER_IQ = "tender_iq"
+OCR = "ocr"
 MOCK = "mock"
 # Most trusted first: a person's correction, then the bid PDF, then GeM's list of bids.
 # APIFY: what "Fetch bids" brings, through an unofficial tool that reads GeM and the bid PDF.
 # TENDER_IQ: copied from the app used before this one, and never checked against the PDF here.
-SOURCE_ORDER = (MANUAL, PDF, GEM_LIST, APIFY, TENDER_IQ)
+# OCR: read from a scanned page. It is only ever shown, and used after a person says that it is right.
+SOURCE_ORDER = (MANUAL, PDF, GEM_LIST, APIFY, TENDER_IQ, OCR)
 
 # key: (section, label, kind, matching column on bids if there is one)
 FACTS: dict[str, tuple[str, str, str, str | None]] = {
@@ -100,7 +102,9 @@ def correct_fact(db: Session, bid: Bid, key: str, value: Any) -> None:
 
 
 def proven(row: BidSourceDetails) -> dict[str, Any]:
-    """The values we may act on: a value from the PDF only if its quote was found there."""
+    """The values we may act on: a value from the PDF only if its quote was found there, and none from OCR."""
+    if row.source == OCR:
+        return {}
     evidence = row.data.get("evidence", {}) if row.source == PDF else {}
     return {k: v for k, v in row.data.items() if evidence.get(k, {}).get("checked", True)}
 
@@ -119,7 +123,6 @@ def _same(kind: str, a: Any, b: Any) -> bool:
 def compare(bid: Bid, rows: list[BidSourceDetails]) -> list[dict[str, Any]]:
     """Every fact with each source's value. The first value is the one in use."""
     by_source = {r.source: r.data for r in rows}
-    evidence = by_source.get(PDF, {}).get("evidence", {})
     out = []
     for key, (section, label, kind, column) in FACTS.items():
         values = [
@@ -128,8 +131,8 @@ def compare(bid: Bid, rows: list[BidSourceDetails]) -> list[dict[str, Any]]:
             if by_source.get(source, {}).get(key) is not None
         ]
         for value in values:
-            if value["source"] == PDF:
-                value |= evidence.get(key, {})
+            if value["source"] in (PDF, OCR):
+                value |= by_source[value["source"]].get("evidence", {}).get(key, {})
         values.sort(key=lambda v: not v.get("checked", True))  # the first one is the one in use
         current = canonical(getattr(bid, column)) if column else None
         if current is not None:

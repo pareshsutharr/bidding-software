@@ -100,12 +100,30 @@ export type Upload = {
   };
   reading: "queued" | "running" | "succeeded" | "failed" | null; // null when AI was not asked to read it on arrival
   reading_problem: string | null;
+  ocr: "waiting" | "done" | "failed" | null; // only for a PDF whose pages are a scan
+  ocr_number: string | null; // the bid number that OCR saw, to be checked
   bid_id: number | null;
   created_at: string;
 };
 
-export type BidGroup = { items: BidRow[]; total: number };
-export type Today = { approvals: BidGroup | null; mine: BidGroup; uploads_waiting: number; unowned: number };
+/** Where a bid stands, for the five steps every bid goes through. */
+export type StepKey = "check" | "papers" | "price" | "submit" | "result";
+export type Step = { key: StepKey; state: "done" | "now" | "wait" | "later"; note: string };
+/** The one thing a bid needs now. With `action` one press does it; without, the button opens `tab`. */
+export type Next = {
+  title: string;
+  detail: string;
+  button: string | null;
+  action: "accept" | "papers" | "products" | "request_rate" | null;
+  tab: string | null;
+  link: string | null; // a page of GeM
+  waiting: "manager" | "buyer" | "app" | null; // nothing to do for this person
+};
+export type Flow = { steps: Step[]; next: Next | null };
+export type WorkItem = Flow & { bid: BidRow };
+export type Work = { items: WorkItem[]; total: number };
+export type Task = { title: string; detail: string; link: string };
+export type Home = { new: number; added_today: number; in_work: number; with_buyer: number; won: number; best: BidRow[]; tasks: Task[] };
 
 export type User = { id: number; name: string; email: string; roles: string[]; is_active: boolean; phone_code: boolean };
 
@@ -151,7 +169,7 @@ export type Fetch = {
   at: string;
 };
 
-export type FetchStatus = { ready: boolean; problem: string | null; keywords: number; left_today: string; fetch: Fetch | null };
+export type FetchStatus = { ready: boolean; problem: string | null; keywords: number; left_today: string; daily: boolean; daily_problem: string | null; fetch: Fetch | null };
 
 /** The admin's limits for "Fetch bids". Money is in US dollars. */
 export type ApifySettings = {
@@ -220,21 +238,12 @@ export type BidScore = {
   lines: { key: string; name: string; result: "yes" | "partly" | "no" | "unknown"; points: number; weight: number; note: string }[];
   computed_at: string;
 };
-export type Dashboard = {
-  total: number;
-  added_today: number;
-  relevant: number;
-  high: number;
-  waiting: number;
-  mine: number;
-  rejected: number;
-  stages: [string, number][];
-  top: BidRow[];
-};
 export type LogEvent = AuditEvent & { id: number; bid_id: number | null; bid_number: string | null };
 
 export type DocumentType = { key: string; label: string; category: string };
 export type Expiry = "valid" | "soon" | "expired" | "none" | "unknown";
+/** What the app found by itself about the expiry of a paper. `on` is null when the paper says that it does not expire. */
+export type FoundDate = { on: string | null; page: number; quote: string; ocr: boolean };
 export type CompanyDocument = {
   id: number;
   bid_id: number | null;
@@ -252,6 +261,7 @@ export type CompanyDocument = {
   used_by: number;
   created_at: string;
   versions: { version_no: number; filename: string; pages: number; size_bytes: number; created_at: string }[];
+  look: { found: FoundDate[]; unclear: number[]; problem: string | null } | null; // null: this copy was not looked into yet
 };
 export type AddedDocuments = { added: CompanyDocument[]; rejected: { filename: string; error: string }[] };
 
@@ -274,6 +284,7 @@ export type Requirement = {
   note: string;
   documents: Paper[];
   suggestion: Paper | null;
+  sure: boolean; // the suggestion is of the same kind and in date, so one look is enough
 };
 export type BidRequirements = {
   bid_id: number;
@@ -288,7 +299,7 @@ export type BidRequirements = {
   items: Requirement[];
 };
 export type RequirementPage = { items: BidRequirements[]; total: number; without_list: number };
-/** Compulsory documents of the tenders we are working on. `packages` counts tenders of any stage. */
+/** Compulsory documents of the bids we are working on. `packages` counts bids of any stage. */
 export type MissingSummary = Record<"total" | "required" | "available" | "missing" | "awaiting" | "packages", number> & { kinds: { doc_type: string; type_label: string; tenders: number }[] };
 
 export type Read = {
@@ -304,6 +315,9 @@ export type Read = {
 };
 export type Reads = { items: Read[]; scans: Record<string, Scan>; available: boolean; is_mock: boolean; left_today: number };
 
+/** The words of the scanned pages of one file, read by OCR. */
+export type ScannedFile = { file_id: number; filename: string; waiting: boolean; problem: string | null; pages: { page: number; text: string; clear: boolean }[]; specs: (Spec & { page: number })[] };
+
 export type Letter = { title: string; body: string; saved: boolean; has_letterhead: boolean; terms: number };
 export type Letterhead = { name: string; address: string; contact: string; gstin: string; has_logo: boolean };
 
@@ -318,7 +332,6 @@ export type Package = {
   created_at: string;
   current: boolean;
 };
-export type PackageRow = Package & { bid_number: string; title: string | null; closes_at: string | null; is_mock: boolean };
 export type BidPackages = { ready: boolean; required: number; done: number; open: string[]; items: Package[] };
 
 export type Report = Record<"added" | "accepted" | "turned_down" | "approved" | "submitted" | "won" | "lost" | "disqualified" | "missed" | "won_value_unknown", number> & {
@@ -365,7 +378,7 @@ export type BidLine = {
   confirmed_by: string | null;
   confirmed_at: string | null;
 };
-export type BidLines = { lines: BidLine[]; editable: boolean; ready: boolean; pdf_items: number; warnings: string[] };
+export type BidLines = { lines: BidLine[]; editable: boolean; ready: boolean; listed: number; listed_in: "pdf" | "apify" | null; unread_pdf: string | null; warnings: string[] };
 
 export type RateVersion = {
   id: number;
@@ -387,21 +400,6 @@ export type BidRates = {
   blocked: string | null;
   outdated: boolean;
   above_estimate: boolean;
-};
-export type RateRow = {
-  bid_id: number;
-  bid_number: string;
-  title: string | null;
-  organisation: string | null;
-  status: string;
-  closes_at: string | null;
-  is_mock: boolean;
-  estimated_value: string | null;
-  documents_ready: boolean;
-  catalogue_ready: boolean;
-  version_no: number | null;
-  total: string | null;
-  decision: string | null;
 };
 export type CostPart = "purchase" | "freight" | "installation" | "warranty" | "other";
 export type LineCost = Record<CostPart | "floor_rate" | "ceiling_rate", string | null> & {

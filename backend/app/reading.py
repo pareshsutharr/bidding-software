@@ -27,6 +27,7 @@ from app.errors import AppError, Conflict
 from app.jobs import PermanentError
 from app.llm import AiBusy, AiError, get_llm
 from app.models import Bid, BidRequirement, BidSourceDetails, DocumentRead, StoredFile, User
+from app.ocr import is_scan
 from app.pdfs import pdf_lock
 from app.sources.manual import IST
 from app.storage import get_storage
@@ -179,6 +180,10 @@ class Pages:
                         f"The limit is {limit} pages and 22 MB."
                     )
                 self.text = [page.get_textpage().get_text_bounded() for page in document]
+                # Pages that are pictures. The worker reads them by OCR (file_texts.py).
+                self.scanned = [
+                    n for n, page in enumerate(document, 1) if is_scan(page, len(squash(self.text[n - 1])))
+                ]
             finally:
                 document.close()
         self._squashed = [squash(t) for t in self.text]
@@ -376,13 +381,13 @@ def _read(db: Session, read: DocumentRead) -> None:
     db.commit()
 
 
-def _no_emails(value: Any) -> Any:
+def no_emails(value: Any) -> Any:
     """Buyers' email addresses are never saved."""
     if isinstance(value, str):
         return _EMAIL.sub("[email address left out]", value)
     if isinstance(value, dict):
-        return {k: v if k == "url" else _no_emails(v) for k, v in value.items()}
-    return [_no_emails(v) for v in value] if isinstance(value, list) else value
+        return {k: v if k == "url" else no_emails(v) for k, v in value.items()}
+    return [no_emails(v) for v in value] if isinstance(value, list) else value
 
 
 def apply_reading(
@@ -452,7 +457,7 @@ def apply_reading(
         db,
         bid,
         PDF,
-        _no_emails(
+        no_emails(
             {
                 **{k: canonical(v) for k, v in values.items()},
                 "evidence": {**known, **evidence},

@@ -176,11 +176,11 @@ def test_items_come_from_the_pdf_once(client, make_bid, db, company):
     db.add(BidSourceDetails(bid_id=bid.id, company_id=company.id, source="pdf", data={"boq": boq}))
     db.commit()
     before = client.get(f"/api/bids/{bid.id}/lines").json()
-    assert (before["lines"], before["pdf_items"]) == ([], 2)
-    body = client.post(f"/api/bids/{bid.id}/lines/start", json={"from": "pdf"}).json()
+    assert (before["lines"], before["listed"]) == ([], 2)
+    body = client.post(f"/api/bids/{bid.id}/lines/start", json={"from": "list"}).json()
     assert [(ln["title"], ln["quantity"]) for ln in body["lines"]] == [("Chair", "10.000"), ("Stool", None)]
     assert body["lines"][0]["specs"] == [{"name": "Arms", "value": "Yes"}]
-    assert client.post(f"/api/bids/{bid.id}/lines/start", json={"from": "pdf"}).status_code == 409
+    assert client.post(f"/api/bids/{bid.id}/lines/start", json={"from": "list"}).status_code == 409
     stool = body["lines"][1]
     fixed = {"title": "Stool", "quantity": "5"}
     after = client.put(f"/api/lines/{stool['id']}", json=fixed).json()
