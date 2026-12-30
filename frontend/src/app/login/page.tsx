@@ -1,6 +1,7 @@
 import { FileCheck2, IndianRupee, Inbox, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Log in" };
@@ -23,14 +24,15 @@ export default function LoginPage() {
             {POINTS.map(([Icon, title, text]) => (
               <li key={title} className="flex gap-4">
                 <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/10"><Icon className="size-5" /></span>
-                <span><span className="block font-medium">{title}</span><span className="text-indigo-200">{text}</span></span>
+                <span><span className="block font-medium">{title}</span><span className="text-indigo-200 dark:text-indigo-300">{text}</span></span>
               </li>
             ))}
           </ul>
         </div>
-        <p className="relative text-indigo-200">A person always submits the bid on GeM.</p>
+        <p className="relative text-indigo-200 dark:text-indigo-300">A person always submits the bid on GeM.</p>
       </aside>
-      <main className="flex flex-col items-center justify-center p-4 sm:p-8">
+      <main className="relative flex flex-col items-center justify-center p-4 sm:p-8">
+        <ThemeToggle className="absolute top-3 right-3" />
         <div className="panel w-full max-w-sm space-y-6 p-6 sm:p-8">
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Log in to GeM Bids</h1>

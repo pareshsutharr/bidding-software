@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ErrorState, Loading, useMinute } from "@/components/common";
 import { Finder } from "@/components/finder";
 import { PhoneCode } from "@/components/phone-code";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -81,7 +82,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               <Link key={href} href={href} onClick={onNavigate} aria-current={active ? "page" : undefined} className={cn("flex items-center gap-3 rounded-lg px-3 py-1.5 font-medium text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50", active && "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent")}>
                 <Icon aria-hidden className={cn("size-4 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                 <span className="flex-1 truncate">{label}</span>
-                {href === "/missing-documents" && total > 0 && <span aria-label={`${total} missing`} className="rounded-full bg-red-700 px-1.5 text-[11px] leading-4.5 font-semibold text-white tabular-nums">{total > 99 ? "99+" : total}</span>}
+                {href === "/missing-documents" && total > 0 && <span aria-label={`${total} missing`} className="rounded-full bg-red-700 dark:bg-red-600 px-1.5 text-[11px] leading-4.5 font-semibold text-white tabular-nums">{total > 99 ? "99+" : total}</span>}
               </Link>
             );
           })}
@@ -94,7 +95,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
 function Brand() {
   return (
     <p className="flex h-16 shrink-0 items-center gap-3 px-5">
-      <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-white shadow-xs">
+      <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="size-5.5"><path d="M20.5 9.6A8.9 8.9 0 1 1 17.1 4.6" /><path d="M15.9 10.4a4.2 4.2 0 1 1-1.8-2.1" /><path d="m12 12 6.8-6.8" /></svg>
       </span>
       <span><span className="block leading-tight font-semibold">GeM Bids</span><span className="block text-xs text-muted-foreground">Bid management</span></span>
@@ -177,6 +178,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(true)}><Menu /></Button>
         <Finder pages={pages} />
         <span className="hidden flex-1 sm:block" />
+        <ThemeToggle />
         <Notifications />
         <span aria-hidden className="hidden h-6 w-px bg-border sm:block" />
         <DropdownMenu>

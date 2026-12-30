@@ -13,7 +13,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={geist.variable}>
+    // The theme is set on <html> before React starts, so it differs from what the server sent.
+    <html lang="en" className={geist.variable} suppressHydrationWarning>
       <body className="min-h-dvh bg-background text-sm text-foreground antialiased">
         <Providers>{children}</Providers>
       </body>
