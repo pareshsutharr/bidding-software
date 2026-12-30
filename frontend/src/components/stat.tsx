@@ -10,7 +10,7 @@ const TILES: Record<Tone, string> = {
   sky: "bg-sky-50 text-sky-700",
   green: "bg-green-50 text-green-700",
   amber: "bg-amber-50 text-amber-700",
-  red: "bg-red-50 text-red-600",
+  red: "bg-red-50 text-red-600 dark:text-red-400",
 };
 
 export type StatProps = { label: string; value: number; icon: LucideIcon; tone?: Tone; note?: string; href?: string };

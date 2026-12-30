@@ -83,7 +83,7 @@ function useCounts(): Record<string, [number, string, string] | undefined> {
   const work = useWork();
   return {
     "/inbox": [home.data?.new ?? 0, "new", "bg-slate-200 text-slate-700"],
-    "/my-tenders": [needsYou(work.data), "need you", "bg-primary text-white"],
+    "/my-tenders": [needsYou(work.data), "need you", "bg-primary text-primary-foreground"],
   };
 }
 

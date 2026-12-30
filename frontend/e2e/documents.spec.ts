@@ -76,7 +76,12 @@ test("read a bid PDF, settle every paper, and the app puts the PDFs together by 
   await page.getByRole("link", { name: "Documents", exact: true }).click();
   await page.getByRole("link", { name: /^Missing papers/ }).click();
   const group = page.getByRole("region", { name: number });
-  await expect(group.getByText("Bidder Turnover")).toBeVisible();
+  // The nearest deadline comes first, 25 bids on a page, and other tests leave bids behind.
+  await expect(async () => {
+    const more = page.getByRole("navigation", { name: "Pages" }).getByRole("button", { name: "Next" });
+    if (!(await group.isVisible()) && (await more.isVisible()) && (await more.isEnabled())) await more.click();
+    await expect(group.getByText("Bidder Turnover")).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 30_000 });
   await expect(group.getByText("ISO certificate", { exact: true })).toHaveCount(0);
 
   await page.goto(`/bids/${bid}?tab=papers`);

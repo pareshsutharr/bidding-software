@@ -54,3 +54,16 @@ test("the menu on a phone opens, closes and leads to a page", async ({ page }) =
   await expect(menu).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Reports", exact: true })).toBeVisible();
 });
+
+test("dark mode is turned on with the button and stays on", async ({ page }) => {
+  await logIn(page, "manager");
+  const html = page.locator("html");
+  const toggle = page.getByRole("button", { name: "Switch between light and dark mode" });
+  await expect(html).not.toHaveClass(/dark/);
+  await toggle.click();
+  await expect(html).toHaveClass(/dark/);
+  await page.reload();
+  await expect(html).toHaveClass(/dark/);
+  await toggle.click();
+  await expect(html).not.toHaveClass(/dark/);
+});

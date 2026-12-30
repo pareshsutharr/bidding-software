@@ -115,7 +115,7 @@ function useShown(part: string | undefined, asked: string) {
 }
 
 const tab = "group/step flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-center text-muted-foreground outline-none transition-colors hover:bg-muted/70 focus-visible:ring-3 focus-visible:ring-ring/50 data-active:bg-accent data-active:text-primary sm:flex-row sm:gap-2.5 sm:px-3 sm:text-left";
-const DOTS: Record<Step["state"], string> = { done: "bg-green-600 text-white", now: "bg-primary text-white", wait: "bg-amber-100 text-amber-900", later: "bg-slate-100 text-slate-600 group-data-active/step:bg-white" };
+const DOTS: Record<Step["state"], string> = { done: "bg-green-600 text-white", now: "bg-primary text-primary-foreground", wait: "bg-amber-100 text-amber-900", later: "bg-slate-100 text-slate-600 group-data-active/step:bg-card" };
 
 function StepTab({ number, step: s }: { number: number; step: Step }) {
   return (

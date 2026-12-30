@@ -11,6 +11,7 @@ import { Finder } from "@/components/finder";
 import { useCan, useMe } from "@/components/me";
 import { GroupPages, GROUPS, Navigation, PhoneBar } from "@/components/nav";
 import { PhoneCode } from "@/components/phone-code";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -24,7 +25,7 @@ import { cn } from "@/lib/utils";
 function Brand() {
   return (
     <p className="flex h-16 shrink-0 items-center gap-3 px-5">
-      <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-white shadow-xs">
+      <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-xs">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" className="size-5.5"><path d="M20.5 9.6A8.9 8.9 0 1 1 17.1 4.6" /><path d="M15.9 10.4a4.2 4.2 0 1 1-1.8-2.1" /><path d="m12 12 6.8-6.8" /></svg>
       </span>
       <span><span className="block leading-tight font-semibold">GeM Bids</span><span className="block text-xs text-muted-foreground">Bid management</span></span>
@@ -106,6 +107,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-20 flex h-16 items-center gap-2 border-b bg-card px-3 sm:gap-3 sm:px-6">
         <Finder pages={pages} />
         <span className="hidden flex-1 sm:block" />
+        <ThemeToggle />
         <Notifications />
         <span aria-hidden className="hidden h-6 w-px bg-border sm:block" />
         <DropdownMenu>

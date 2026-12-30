@@ -69,7 +69,7 @@ export default function DocumentsPage() {
               {Object.entries(SHOW).map(([key, [label, fits]]) => {
                 const count = all.filter(fits).length;
                 if (!count && key !== show) return null;
-                return <button key={key} type="button" aria-pressed={show === key} onClick={() => window.history.replaceState(null, "", key === "all" ? "/documents" : `?show=${key}`)} className={cn("h-8 rounded-full border px-3 font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50", show === key ? "border-primary bg-primary text-white" : "bg-card hover:bg-muted")}>{label} <span className={cn("tabular-nums", show !== key && "text-muted-foreground")}>{formatNumber(count)}</span></button>;
+                return <button key={key} type="button" aria-pressed={show === key} onClick={() => window.history.replaceState(null, "", key === "all" ? "/documents" : `?show=${key}`)} className={cn("h-8 rounded-full border px-3 font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50", show === key ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted")}>{label} <span className={cn("tabular-nums", show !== key && "text-muted-foreground")}>{formatNumber(count)}</span></button>;
               })}
             </div>
           </div>

@@ -33,7 +33,7 @@ export function NextCard({ bid: b, flow: { next }, go }: { bid: BidDetail; flow:
   return (
     <section aria-label="Next step" className={cn("rounded-xl border p-4 sm:p-5", waits ? "border-amber-200 bg-amber-50/70" : "border-indigo-200 bg-accent")}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
-        <span aria-hidden className={cn("grid size-10 shrink-0 place-items-center rounded-full max-sm:hidden", waits ? "bg-amber-100 text-amber-800" : "bg-primary text-white")}><Icon className="size-5" /></span>
+        <span aria-hidden className={cn("grid size-10 shrink-0 place-items-center rounded-full max-sm:hidden", waits ? "bg-amber-100 text-amber-800" : "bg-primary text-primary-foreground")}><Icon className="size-5" /></span>
         <div className="min-w-0 flex-1 basis-64">
           <p className={cn("text-xs font-semibold", waits ? "text-amber-900" : "text-primary")}>{waits ? WAITING[next.waiting!] : "Next step"}</p>
           <h2 className="text-lg leading-snug font-semibold tracking-tight">{next.title}</h2>
