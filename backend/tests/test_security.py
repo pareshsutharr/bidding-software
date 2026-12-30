@@ -455,6 +455,9 @@ def test_vercel_never_runs_with_test_settings():
     for missing, message in (("secret_key", "SECRET_KEY"), ("app_url", "APP_URL"), ("storage_backend", "s3")):
         with pytest.raises(ValueError, match=message):
             start(**{k: v for k, v in good.items() if k != missing})
+    with pytest.raises(ValueError) as error:
+        start(anthropic_api_key="sk-private-value")
+    assert "private" not in str(error.value) and "SECRET_KEY" in str(error.value)
 
 
 def test_vercel_and_docker_install_the_same_packages():

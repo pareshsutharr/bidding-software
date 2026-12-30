@@ -10,7 +10,8 @@ DEMO_PASSWORD = "demo-password-123"  # noqa: S105
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Without hide_input_in_errors, a wrong setting would write parts of the keys to the log.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     environment: str = "development"
     vercel: str = ""  # set by Vercel itself
