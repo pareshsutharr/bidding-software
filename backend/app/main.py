@@ -28,6 +28,7 @@ from app.routes import (
     submissions,
     tenders,
     today,
+    tracker,
     uploads,
 )
 
@@ -66,6 +67,7 @@ for module in (
     tenders,
     documents,
     gem,
+    tracker,
     intake,
     reader,
     reports,

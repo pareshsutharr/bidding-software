@@ -242,6 +242,16 @@ How the margin is worked out, for the whole bid: rates without GST, less cost of
 
 A finished bid also goes into Past prices, but only with rates that are certain. For one item, that is the total divided by the quantity. For several items only our own rates are saved, and only if our final total is the approved total. Mock bids are never added.
 
+## Tender Tracker
+
+**My bids, Tender Tracker** shows where every bid you took part in stands on GeM: Preparing, Submitted, Awaiting Evaluation, Technical Stage, Financial Stage, Order Awarded. Press a count to see only those bids. Total Participated counts bids with a recorded submission. Cancelled bids are shown apart, and a bid that closed without a submission leaves the page.
+
+- The worker asks GeM's public list, through the same Apify account as Fetch bids, about each submitted bid from its closing time until its order is awarded. It does so every day at 9:00, or later that day if the computer was off. **Update Status** does it at once, for people who work on bids.
+- One check costs about $0.006 (December 2026). An admin sets the most for a day and a month ($1.00 and $5.00 at first) under **Update log**, apart from the limits of Fetch bids, and can turn the daily update off there.
+- A check that fails is tried up to 3 times. Whatever could not be checked is in the Update log, and the admins get an alert. The stage from before stays.
+- The page never changes the bid itself. GeM's list does not say who won, so a person still records the result.
+- When a bid goes on as a reverse auction that is not evaluated yet, it is shown under Financial Stage.
+
 ## Alerts
 
 Every alert is shown under the bell. If email is set up, it is also sent to the person's login address.
@@ -319,6 +329,7 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 | `backend/app/details.py` | Extra bid facts, compared between sources |
 | `backend/app/apify.py`, `routes/gem.py` | The button "Fetch bids": one run for each keyword, the spending limits, never paying twice |
 | `backend/app/sources/apify_gem.py` | The calls to Apify, and what each field of its answer means |
+| `backend/app/tracker.py`, `sources/gem_stage.py`, `routes/tracker.py` | Tender Tracker: asking for the stage of each submitted bid, the limits and the log |
 | `backend/app/downloads.py`, `compose.downloads.yaml` | Taking in GeM PDFs from this computer's Downloads folder |
 | `backend/app/bid_pdfs.py`, `frontend/src/lib/pdf-run.ts`, `pdf-place.ts` | The PDFs of the bids: which ones are missing, and the browser downloading one after the other |
 | `backend/app/gem_pdf.py` | Reading a whole GeM bid PDF without AI, from the rows and cells GeM draws |
@@ -361,7 +372,7 @@ cd frontend && npm run e2e                                     # browser tests, 
 cd backend && python scripts/benchmark.py http://127.0.0.1:3000   # bid list speed
 ```
 
-No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder. The test of the PDFs needs both, and answers in place of GeM. The test browser cannot reach GeM at all. Run `ai-mode.spec.ts` and `phone-code.spec.ts` when no other browser test is running, for they change a rule of the whole company for a moment.
+No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. The test of Update Status in `tracker.spec.ts` needs the same, and says at its top which bids it needs. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder. The test of the PDFs needs both, and answers in place of GeM. The test browser cannot reach GeM at all. Run `ai-mode.spec.ts` and `phone-code.spec.ts` when no other browser test is running, for they change a rule of the whole company for a moment.
 
 The alerts browser test is skipped unless mail goes to the fake server, which keeps it in a file and sends nothing on. Run `python -m tests.fake_smtp 1025 mail.txt` in `backend`, start the api and the worker with `SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURITY=none EMAIL_FROM=alerts@gem-e2e.in`, and set `E2E_MAIL_FILE` to the full path of that file.
 

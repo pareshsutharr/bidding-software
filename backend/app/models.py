@@ -903,3 +903,75 @@ class Clarification(Base):
     answer: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = created()
+
+
+# --- tender tracker: where GeM stands with the bids we took part in ------------------------------------
+
+
+class TenderStage(Base):
+    """What GeM said last about one bid. No row: not checked yet. It never changes the bid itself."""
+
+    __tablename__ = "tender_stages"
+    bid_id: Mapped[int] = mapped_column(ForeignKey("bids.id"), primary_key=True, autoincrement=False)
+    company_id: Mapped[int] = company_fk()
+    stage: Mapped[str] = mapped_column(String(20))  # sources.gem_stage.Stage
+    gem_text: Mapped[str] = mapped_column(String(200))  # GeM's own words
+    auction_number: Mapped[str | None] = mapped_column(String(60))  # it goes on as a reverse auction
+    changed_at: Mapped[datetime]
+    checked_at: Mapped[datetime]
+
+
+class TrackerRun(Base):
+    """One update of all stages: every morning, or when someone presses "Update Status"."""
+
+    __tablename__ = "tracker_runs"
+    id: Mapped[int] = pk()
+    company_id: Mapped[int] = company_fk()
+    daily: Mapped[bool]
+    started_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20))  # running | succeeded | partial | failed
+    message: Mapped[str] = mapped_column(Text, server_default="", default="")
+    started_at: Mapped[datetime] = created()
+    progress_at: Mapped[datetime] = created()  # when the worker last did something for it
+    finished_at: Mapped[datetime | None]
+    starter: Mapped[User | None] = relationship(lazy="joined")
+    __table_args__ = (
+        # Two presses at once, or two workers, can never make two runs.
+        Index(
+            "uq_tracker_runs_running", "company_id", unique=True, postgresql_where=text("status = 'running'")
+        ),
+    )
+
+
+class TrackerCheck(Base):
+    """One bid in one update: first the worker's list of what to do, afterwards the log and the history."""
+
+    __tablename__ = "tracker_checks"
+    run_id: Mapped[int] = mapped_column(ForeignKey("tracker_runs.id"), primary_key=True, autoincrement=False)
+    bid_id: Mapped[int] = mapped_column(
+        ForeignKey("bids.id"), primary_key=True, autoincrement=False, index=True
+    )
+    # waiting | starting | asked | changed | unchanged | failed | skipped
+    status: Mapped[str] = mapped_column(String(20), server_default="waiting", default="waiting")
+    attempts: Mapped[int] = mapped_column(server_default="0", default=0)
+    next_at: Mapped[datetime] = created()  # left alone until then, so two workers never share a row
+    external_run_id: Mapped[str | None] = mapped_column(String(60))
+    asked_at: Mapped[datetime | None]
+    # What it cost, and the most a question that is still open may cost.
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 6), server_default="0", default=Decimal(0))
+    reserved_usd: Mapped[Decimal] = mapped_column(Numeric(10, 6), server_default="0", default=Decimal(0))
+    old_stage: Mapped[str | None] = mapped_column(String(20))
+    new_stage: Mapped[str | None] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None]
+
+
+class TrackerSettings(Base):
+    """No row means the defaults."""
+
+    __tablename__ = "tracker_settings"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), primary_key=True, autoincrement=False)
+    daily: Mapped[bool] = mapped_column(server_default=text("true"), default=True)
+    daily_on: Mapped[date | None]  # the last day it was done
+    daily_limit_usd: Mapped[Decimal] = mapped_column(Numeric(8, 2), server_default="1", default=Decimal(1))
+    monthly_limit_usd: Mapped[Decimal] = mapped_column(Numeric(8, 2), server_default="5", default=Decimal(5))

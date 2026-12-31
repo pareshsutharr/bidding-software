@@ -1,7 +1,8 @@
 """A stand-in for Apify in browser tests: `python -m tests.fake_apify 4010`, and APIFY_URL=http://127.0.0.1:4010.
 
 It costs nothing and invents the bids. A keyword with "slow" in it goes on until it is stopped, and one with
-"blocked" in it ends like a run that GeM did not let in.
+"blocked" in it ends like a run that GeM did not let in. When asked for one bid number (Tender Tracker), its
+last digit says at which stage the bid is, see STAGES.
 """
 
 import gzip
@@ -16,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 RUNS: dict[str, dict[str, Any]] = {}
 NUMBERS = count(int(time.time() * 10) % 10**9 * 10)
+STAGES = {"1": "Technical evaluation", "2": "Financial evaluation", "3": "Awarded"}  # 5: it is not found
 SECONDS = 4  # one run, with a new bid every second
 
 
@@ -41,7 +43,15 @@ def bid(word: str, index: int) -> dict[str, Any]:
     }
 
 
+def one_bid(number: str) -> list[dict[str, Any]]:
+    stage = STAGES.get(number[-1], "Not evaluated")
+    return [] if number[-1] == "5" else [{"bidNumber": number, "status": "closed", "evaluationStage": stage}]
+
+
 def rows(run: dict[str, Any]) -> list[dict[str, Any]]:
+    if run["number"]:
+        run["rows"] = one_bid(run["number"])
+        return run["rows"]
     if "blocked" in run["word"]:
         return []
     due = min(3, int(time.time() - run["at"])) if run["status"] == "RUNNING" else len(run["rows"])
@@ -97,8 +107,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Encoding") == "gzip":
                 body = gzip.decompress(body)
             run_id = f"run{next(NUMBERS)}"
-            word = json.loads(body)["keyword"]
-            RUNS[run_id] = {"word": word, "at": time.time(), "status": "RUNNING", "rows": []}
+            asked = json.loads(body)
+            RUNS[run_id] = {"word": asked.get("keyword", ""), "number": asked.get("bidNumber")}
+            RUNS[run_id] |= {"at": time.time(), "status": "RUNNING", "rows": []}
             return self.answer({"data": shown(run_id)}, 201)
         RUNS[parts[3]]["status"] = "ABORTED"
         return self.answer({"data": shown(parts[3])})

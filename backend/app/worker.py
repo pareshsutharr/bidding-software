@@ -24,6 +24,7 @@ from app import (
     jobs,
     price_sheets,
     scoring,
+    tracker,
 )
 from app.bids import mark_missed_bids
 from app.db import SessionLocal, utcnow
@@ -95,6 +96,7 @@ def tick() -> None:
         lambda db: mark_missed_bids(db, utcnow()),
         queue_due_syncs,
         apify.start_daily,
+        tracker.start_daily,
         flow.fill_all_items,
         plan_ai,
         scoring.rescore,
@@ -144,6 +146,17 @@ def read_again(session_factory: Callable[[], Session] = SessionLocal) -> bool:
     return True
 
 
+def check_stages() -> None:
+    """A few steps of the tender tracker. On its own, so that a problem there never stops other work."""
+    try:
+        with SessionLocal() as db:
+            for _ in range(tracker.AT_ONCE):
+                if not tracker.advance(db):
+                    break
+    except Exception:
+        log.exception("could not update a tender stage")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     stop = threading.Event()
@@ -153,7 +166,7 @@ def main() -> None:
     # Next to the jobs, so that a long scan or an AI reading never keeps "Fetch bids" or an upload waiting.
     for work in (file_texts.run, ai_reader.run):
         threading.Thread(target=work, args=(stop,), daemon=True).start()
-    next_tick = next_fetch = 0.0
+    next_tick = next_fetch = next_check = 0.0
     while not stop.is_set():
         if time.monotonic() >= next_tick:
             tick()
@@ -170,6 +183,9 @@ def main() -> None:
         except Exception:
             log.exception("could not run a job")
             worked = False
+        if time.monotonic() >= next_check:
+            check_stages()
+            next_check = time.monotonic() + FETCH_SECONDS
         if not worked:
             stop.wait(IDLE_SECONDS)
     log.info("worker stopped")

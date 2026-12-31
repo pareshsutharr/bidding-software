@@ -33,6 +33,9 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `submissions` | One for each submitted bid: time, reference, total shown on GeM, acknowledgement file, and the package and rate version that were used. Never a GeM password or OTP |
 | `bid_results` | Technical and final outcome with date, reason and order value. The bid's status says which has been reached |
 | `bid_bidders` | Bidders in the published result, with price and rank as GeM shows them. Ours has `is_us` |
+| `tender_stages` | GeM's stage of each submitted bid, since when, and when it was last checked. Apart from the bid's own status |
+| `tracker_runs`, `tracker_checks` | Each update of the Tender Tracker, and in it one row for each bid: old and new stage, attempts, error and cost. The most a check may cost is saved before Apify is asked |
+| `tracker_settings` | For each company: daily update on or off, and the spending limits of the tracker |
 | `clarifications` | Questions from the buyer, their deadline, and when they were answered |
 | `catalogue_costs`, `cost_settings`, `bid_costs`, `bid_line_costs` | Purchase prices, company charges, and each bid's costs, lowest and highest rate. **Managers only** |
 | `price_sheets` | The two connected Google Sheets, `floor` and `ceiling`: the id in the link, the last try, the last good read, and why a try failed. **Managers only** |
