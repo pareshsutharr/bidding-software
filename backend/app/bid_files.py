@@ -1,7 +1,8 @@
-"""Bid PDFs are not kept. Once a PDF was read without problems, the app removes its own copy of it.
+"""Bid PDFs are kept, unless KEEP_BID_PDFS is off. Then the app removes its own copy of a PDF once it was
+read without problems.
 
-What stays: everything that was read, with page numbers and the exact words, and the row in stored_files, so
-that the same PDF is not taken in again. A PDF stays when something in it needs a person to look, when AI
+What stays then: everything that was read, with page numbers and the exact words, and the row in stored_files,
+so that the same PDF is not taken in again. A PDF stays when something in it needs a person to look, when AI
 still has to read it, or when a person brought it back.
 """
 

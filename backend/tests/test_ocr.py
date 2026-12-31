@@ -8,10 +8,11 @@ from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import file_texts, ocr
 from app.bid_files import remove_read
+from app.config import get_settings
 from app.db import utcnow
 from app.models import BidDocument, Company, CompanyDocument, FileText, StoredFile
 from app.ocr import Cell, PageText
@@ -193,6 +194,23 @@ def test_only_pages_that_are_pictures_go_to_ocr(seen):
         scan_pdf("A page with enough text of its own to be read as it is.", picture("x")), "application/pdf"
     )
     assert [(p.number, p.ocr) for p in pages] == [(1, False), (2, True)]
+
+
+@pytest.mark.parametrize("drawn, scan", [("frame", False), ("letters", True)])
+def test_an_empty_page_with_a_frame_is_not_a_scan(drawn, scan, seen):
+    """GeM often ends a bid with a page that holds only the lines of a box and "16 / 16"."""
+    seen("16 / 16")
+    out = io.BytesIO()
+    pdf = canvas.Canvas(out, pagesize=(595, 842))
+    for x, y, wide, high in ((34, 784, 526, 0.8), (34, 784, 0.8, 900), (559, 784, 0.8, 900)):
+        pdf.rect(x, y, wide, high, stroke=0, fill=1)
+    if drawn == "letters":  # each letter is a shape, as some programs save a text
+        for n in range(30):
+            pdf.rect(50 + 8 * n, 600, 5, 9, stroke=0, fill=1)
+    pdf.drawString(540, 23, "16 / 16")
+    pdf.save()
+    [page] = ocr.read_pages(out.getvalue(), "application/pdf")
+    assert page.ocr is scan
 
 
 def test_a_stamp_over_a_scan_does_not_hide_the_scan(seen):
@@ -419,7 +437,7 @@ def test_a_pdf_with_text_of_its_own_has_nothing_to_show(client, make_bid, look):
     assert client.get(f"/api/bids/{bid.id}/scanned").json() == []
 
 
-def test_a_bid_pdf_with_a_scanned_page_stays(client, run_jobs, look, seen, db):
+def test_a_bid_pdf_with_a_scanned_page_stays(client, run_jobs, look, seen, db, monkeypatch):
     seen(*ANNEXURE)
     writer = PdfWriter()
     for data in (whole_bid(), scan_pdf(picture("x"))):
@@ -428,8 +446,9 @@ def test_a_bid_pdf_with_a_scanned_page_stays(client, run_jobs, look, seen, db):
     writer.write(out)
     item = upload(client, run_jobs, out.getvalue())
     assert item["status"] == "done" and item["ocr"] is None
-    remove_read(db)
-    assert db.scalar(select(StoredFile.removed_at)) is None
+    db.execute(update(StoredFile).values(kept=False))
+    monkeypatch.setattr(get_settings(), "keep_bid_pdfs", False)
+    assert remove_read(db) == 0
     look()
     [file] = client.get(f"/api/bids/{item['bid_id']}/scanned").json()
     assert file["pages"][0]["page"] == len(PdfReader(io.BytesIO(out.getvalue())).pages)

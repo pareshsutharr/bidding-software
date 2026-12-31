@@ -134,7 +134,7 @@ export function BidPdfs({ bid }: { bid: BidDetail }) {
                 {scan?.warnings.map((w) => <p key={w} className="text-amber-800">{w}</p>)}
                 {pictures && <ScannedPages file={pictures} onOpen={(page) => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link`, page })} />}
                 {last && <ReadStatus read={last} />}
-                {d.removed_at && <p className="text-xs text-muted-foreground">The app keeps what it read, not the PDF. To open it here or read it with AI, add the PDF again. Then it stays.</p>}
+                {d.removed_at && <p className="text-xs text-muted-foreground">The app removed this PDF after reading it, and kept everything it read. To open it here or read it with AI, add the PDF again. Then it stays.</p>}
               </li>
             );
           })}

@@ -84,7 +84,7 @@ class DocumentOut(BaseModel):
     size_bytes: int
     sha256: str
     created_at: datetime
-    removed_at: datetime | None  # the app keeps what it read, not the PDF
+    removed_at: datetime | None  # the app kept what it read, not the PDF
 
 
 class VersionOut(BaseModel):

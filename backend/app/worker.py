@@ -4,12 +4,26 @@ import logging
 import signal
 import threading
 import time
+from collections import deque
+from collections.abc import Callable
 from datetime import timedelta
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app import alerts, apify, backups, bid_files, downloads, file_texts, flow, jobs, price_sheets, scoring
+from app import (
+    alerts,
+    apify,
+    backups,
+    bid_files,
+    downloads,
+    file_texts,
+    flow,
+    gem_pdf,
+    jobs,
+    price_sheets,
+    scoring,
+)
 from app.bids import mark_missed_bids
 from app.db import SessionLocal, utcnow
 from app.ingestion import process_upload, sync_source
@@ -97,6 +111,33 @@ def tick() -> None:
             log.exception("scheduled task failed")
 
 
+def read_own(session_factory: Callable[[], Session] = SessionLocal) -> bool:
+    """Read one PDF from the Downloads folder of this computer. If it fails, the queue tries again."""
+    if not downloads.to_read:
+        return False
+    upload_id = downloads.to_read.popleft()
+    with session_factory() as db:
+        process_upload(db, {"upload_id": upload_id}, 1, False)
+    return True
+
+
+_outdated: deque[tuple[int, int]] | None = None
+
+
+def read_again(session_factory: Callable[[], Session] = SessionLocal) -> bool:
+    """When there is nothing else to do: read one stored PDF again that an older reader has read. The list is
+    made once after each start, for a better reader comes only with a new version."""
+    global _outdated
+    if _outdated is None:
+        with session_factory() as db:
+            _outdated = deque(gem_pdf.outdated(db))
+    if not _outdated:
+        return False
+    with session_factory() as db:
+        gem_pdf.read_again(db, *_outdated.popleft())
+    return True
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     stop = threading.Event()
@@ -118,7 +159,7 @@ def main() -> None:
                 with SessionLocal() as db:
                     apify.advance(db)
                 next_fetch = time.monotonic() + FETCH_SECONDS
-            worked = jobs.run_next(HANDLERS)
+            worked = read_own() or jobs.run_next(HANDLERS) or read_again()
         except Exception:
             log.exception("could not run a job")
             worked = False

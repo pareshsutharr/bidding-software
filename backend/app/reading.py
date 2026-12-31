@@ -266,8 +266,8 @@ def find_links(data: bytes) -> list[dict[str, Any]]:
         for number, page in enumerate(PdfReader(io.BytesIO(data)).pages, 1):
             for annotation in page.get("/Annots") or []:
                 annotation = annotation.get_object()
-                action = annotation.get("/A") or {}
-                url = str(action.get_object().get("/URI") or "")
+                action = annotation["/A"] if "/A" in annotation else None  # a note in the margin has none
+                url = str(action["/URI"]) if isinstance(action, dict) and "/URI" in action else ""
                 if url.startswith(("https://", "http://")) and len(found) < 500:
                     rect = [float(v) for v in annotation["/Rect"]]
                     found.append({"url": url[:1000], "page": number, "rect": rect})
@@ -450,6 +450,7 @@ def apply_reading(
         reason = "Read from the bid PDF" if by == SCAN else "Read by AI"
         apply_record(db, company_id=bid.company_id, record=record, source=PDF, actor=actor, reason=reason)
 
+    linked = before.get("links") or []
     names = [r.name.strip() for r in found.required_documents if r.name.strip()]
     if names and before.get("required_documents"):  # an annexure adds to the main document's list
         names = list(dict.fromkeys([*before["required_documents"].split(", "), *names]))
@@ -464,7 +465,7 @@ def apply_reading(
                 "required_documents": ", ".join(names) or None,
                 "boq": _lines(found, by, before) or None,
                 "terms": _terms(found, by, before, file_id) or None,
-                "links": _joined(before.get("links") or [], links) or None,
+                "links": (_joined(links, linked) if by == SCAN else _joined(linked, links)) or None,
                 **(extra or {}),
                 "document_read": True,
             }
@@ -534,9 +535,10 @@ def _terms(found: Reading, by: str, before: dict[str, Any], file_id: int) -> lis
     return [*(t for t in old if t.get("file_id") != file_id), *new] if new else old
 
 
-def _joined(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen = {k["url"] for k in old}
-    return [*old, *(k for k in new if k["url"] not in seen)][:300]
+def _joined(first: list[dict[str, Any]], more: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each address once. The label in the first list counts."""
+    seen = {k["url"] for k in first}
+    return [*first, *(k for k in more if k["url"] not in seen)][:300]
 
 
 def save_listed(db: Session, bid: Bid, text: str) -> int:

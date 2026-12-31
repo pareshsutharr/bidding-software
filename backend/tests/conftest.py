@@ -23,7 +23,7 @@ from app.db import engine, get_db
 from app.main import app
 from app.models import Bid, Company, User
 from app.security import hash_password
-from app.worker import HANDLERS
+from app.worker import HANDLERS, read_own
 
 PASSWORD = "a-long-test-password"
 PASSWORD_HASH = hash_password(PASSWORD)
@@ -132,7 +132,7 @@ def make_bid(db, company) -> Callable[..., Bid]:
 def run_jobs(factory) -> Callable[[], int]:
     def run() -> int:
         count = 0
-        while jobs.run_next(HANDLERS, factory):
+        while read_own(factory) or jobs.run_next(HANDLERS, factory):
             count += 1
         return count
 

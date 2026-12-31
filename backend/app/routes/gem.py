@@ -213,6 +213,7 @@ class PdfsOut(BaseModel):
     read: int  # open bids whose PDF was read
     waiting: list[PdfOut]  # open bids without their PDF, the most useful first
     folder: bool  # whether PDFs come in from the Downloads folder
+    taken: int  # every PDF that came in from the folder
     fetching: bool  # "Fetch bids" is running, so more bids may come
 
 
@@ -231,6 +232,7 @@ def bid_pdfs_status(user: Worker, db: Db) -> PdfsOut:
         read=bid_pdfs.count_read(db, user.company_id),
         waiting=[PdfOut(**row) for row in bid_pdfs.waiting(db, user.company_id)],
         folder=source is not None and source.enabled,
+        taken=source.config.get("taken", 0) if source else 0,
         fetching=fetch is not None and fetch.state == "running",
     )
 

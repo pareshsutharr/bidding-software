@@ -1,15 +1,20 @@
 """Reading a whole GeM bid PDF without AI, with invented PDFs in GeM's layout."""
 
 import json
+from io import BytesIO
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DictionaryObject, NameObject
+from sqlalchemy import update
 
-from app import gem_pdf, reading
+from app import gem_pdf, reading, worker
+from app.db import utcnow
 from app.gem_pdf import english, scan, state_of
-from app.models import AuditEvent, Bid, BidRequirement, BidSourceDetails, DocumentRead
+from app.models import AuditEvent, Bid, BidRequirement, BidSourceDetails, DocumentRead, StoredFile
 from app.reading import ItemFound, Pages, Reading, TermFound, save_listed
 from tests.conftest import make_pdf
-from tests.gem_layout import NUMBER, first_page, whole_bid
+from tests.gem_layout import CONSIGNEES, FOURTH, NUMBER, SECOND, THIRD, Piece, first_page, whole_bid
 from tests.gem_layout import gem_pdf as draw
 
 
@@ -144,6 +149,134 @@ def test_what_does_not_add_up_or_is_missing_is_said():
     ]
 
 
+def test_items_that_the_buyer_takes_from_one_make_only():
+    """In a PAC bid, GeM prints the make and the model between an item's name and its specifications."""
+    pac = [["Bis Required", "Yes"], ["Make", "testmake"], ["Model", "highback-9"]]
+    third = [
+        "Revolving Chair (V5) ( 25 pieces ) ( Under PAC )",
+        "(श्रेणी/Minimum 50% Local Content required for qualifying as Class 1 Local Supplier)",
+        *pac,
+        *THIRD[4:-1],
+        "Office Table (V2) ( 5 per seat ) ( Under PAC )",
+    ]
+    data = draw(first_page(), SECOND, third, [["Make", "testmake"], *FOURTH[1:]])
+    found = scan(data, Pages(data))
+    chair, table = found.reading.items
+    assert (chair.title, chair.quantity, chair.unit) == ("Revolving Chair (V5)", "25", "pieces")
+    assert [(s.name, s.value) for s in chair.specs][:5] == [
+        ("Under PAC", "Yes"), ("BIS required", "Yes"), ("Make", "testmake"), ("Model", "highback-9"),
+        ("Seat width (Tolerance 5 mm)", "450 mm"),
+    ]  # fmt: skip
+    assert (table.title, table.quantity, table.unit) == ("Office Table (V2)", "5", "per seat")
+    assert [(s.name, s.value) for s in table.specs][:2] == [("Under PAC", "Yes"), ("Make", "testmake")]
+    more = {m["label"]: m["value"] for m in found.more}
+    assert more["Local content needed"] == "50% for a Class 1 local supplier"
+    assert not {"Make", "Model"} & set(more) and found.warnings == []
+
+
+def test_the_bid_of_a_service():
+    """GeM prints a service's name in several lines, cuts it short, and gives a number without a unit."""
+    category = "Hiring of Boats - Survey Boat; With\nAir-Conditioning; Repair kit, Safety Hand Lamp"
+    changes = {"Item Category": category, "Total Quantity": None}
+    changes["Contract Period"] = "1 Year(s)"
+    heads = ["क्र.सं./S.N\no.", "अधिकारी /Consignee\nReporting/Officer", "पता/Address"]
+    third = [
+        "Scope of Work:123.pdf",
+        "Hiring Of Boats - Survey Boat; With Air-Conditioning;",
+        "Repair Kit, Safety Han..",
+        "( 1 )",
+        "विशिष्टियाँ /Technical Specifications",
+        ["विवरण/ Specification", "मूल्य/ Values"],
+        ["Engine Type", "Inboard"],
+        CONSIGNEES,
+        [*heads, "मात्रा / Number of Boats", "आवश्यकता /Additional\nRequirement"],
+        ["1", "A Tester", "462022,Test Harbour", "1", "Number of Days : 40"],
+        "Hiring Of Boats - Watch Boat; Repair Kit, Safe.. ( 2 )",
+        "विशिष्टियाँ /Technical Specifications",
+        ["Engine Type", "Outboard"],
+    ]
+    data = draw(first_page(**changes), SECOND, third)
+    found = scan(data, Pages(data))
+    survey, watch = found.reading.items
+    assert survey.title == "Hiring Of Boats - Survey Boat; With Air-Conditioning; Repair Kit, Safety Han.."
+    assert (survey.quantity, survey.unit, survey.consignee) == ("1", "", "A Tester, 462022,Test Harbour")
+    assert [(s.name, s.value) for s in survey.specs] == [
+        ("Engine Type", "Inboard"), ("Additional requirement", "Number of Days : 40")
+    ]  # fmt: skip
+    assert (watch.title, watch.quantity) == ("Hiring Of Boats - Watch Boat; Repair Kit, Safe..", "2")
+    assert next(f.value for f in found.reading.facts if f.key == "bid_type") == "service"
+    assert found.warnings == []
+
+
+def test_a_row_that_runs_over_two_pages():
+    """The label is on one of them. GeM prints the table's heading again across the second piece."""
+    first = first_page(**{"Item Category": None})
+    first.append(Piece(["", "Revolving Chair\n(V5) (Q2)"], below=True))
+    rest = [Piece(["हिन्दी/Item Category", "\n, Office Table (V2) (Q2)"], above=True), *SECOND]
+    data = draw(first, rest, THIRD, FOURTH)
+    found = scan(data, Pages(data))
+    title = next(f for f in found.reading.facts if f.key == "title")
+    assert title.value == "Revolving Chair (V5), Office Table (V2)"
+    assert title.page == 2 and Pages(data).find(title.quote, 2) == 2  # so a person can see it there
+    assert [i.title for i in found.reading.items] == ["Revolving Chair (V5)", "Office Table (V2)"]
+    assert found.warnings == []
+
+
+def test_a_hindi_word_in_a_value_does_not_make_the_row_a_heading():
+    searched = ["हिन्दी/Searched Strings used in GeMARPTS", "Lock / Padlock (ताला) / Brass"]
+    data = draw(first_page(), [searched, ["हिन्दी/BOQ Title", "Items for the office"], *SECOND], THIRD, FOURTH)
+    more = {m["label"]: m["value"] for m in scan(data, Pages(data)).more}
+    assert more["Searched Strings used in GeMARPTS"] == "Lock / Padlock (ताला) / Brass"
+    assert more["BOQ Title"] == "Items for the office"
+
+
+def test_an_item_at_the_end_of_a_page_is_not_lost():
+    """The last row before the page break can leave an empty border on the next page."""
+    third = [*THIRD[:-1], THIRD[-1], Piece(["Bis Required", "No"], below=True)]
+    data = draw(first_page(), SECOND, third, [Piece(["", ""], above=True), *FOURTH[1:]])
+    found = scan(data, Pages(data))
+    assert [(i.title, i.quantity) for i in found.reading.items] == [
+        ("Revolving Chair (V5)", "25"),
+        ("Office Table (V2)", "5"),
+    ]
+    assert found.reading.items[1].specs[0].name == "BIS required" and found.warnings == []
+
+
+def test_an_item_without_a_name_is_said():
+    data = draw(first_page(), SECOND, [*THIRD[:-1], ["Another row", "of this buyer"]], FOURTH[1:])
+    assert scan(data, Pages(data)).warnings == [
+        "The items add up to 25, but the bid's quantity is 30.",
+        "An item without a name was left out. See page 4 of the PDF.",
+    ]
+
+
+def test_a_buyer_who_asks_for_no_documents():
+    """GeM then leaves the row out. That is another thing than a list that could not be read."""
+    data = draw(first_page(), SECOND[1:], THIRD, FOURTH)
+    assert scan(data, Pages(data)).warnings == [
+        "This PDF has no list of documents that the seller must give."
+    ]
+    data = draw(first_page(), [["दस्तावेज़/Document required\nfrom seller", ""], *SECOND[1:]], THIRD, FOURTH)
+    assert scan(data, Pages(data)).warnings == ["Not found in this PDF: documents the seller must give."]
+
+
+@pytest.mark.parametrize("pac", ["", " ( Under PAC )"])
+def test_a_sentence_about_local_content_is_never_the_name_of_an_item(pac):
+    third = [
+        f"Revolving Chair (V5) ( 25 pieces ){pac}",
+        "(श्रेणी/Minimum 50% Local Content required for qualifying as Class 1 Local Supplier)",
+        *THIRD[3:-1],
+        f"Office Table (V2) ( 5 pieces ){pac}",
+    ]
+    fourth = ["(श्रेणी/Minimum 50% Local Content required for qualifying as Class 1 Local Supplier)", *FOURTH]
+    data = draw(first_page(), SECOND, third, fourth)
+    items = scan(data, Pages(data)).reading.items
+    assert [(i.title, i.quantity) for i in items] == [
+        ("Revolving Chair (V5)", "25"),
+        ("Office Table (V2)", "5"),
+    ]
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -154,6 +287,16 @@ def test_what_does_not_add_up_or_is_missing_is_said():
 )
 def test_another_layout_gives_nothing(data):
     assert scan(data, Pages(data)) is None
+
+
+def test_a_note_in_the_margin_does_not_hide_the_links_after_it():
+    writer = PdfWriter(clone_from=BytesIO(whole_bid()))
+    note = DictionaryObject({NameObject("/Subtype"): NameObject("/Text")})
+    writer.pages[2]["/Annots"].insert(0, writer._add_object(note))
+    changed = BytesIO()
+    writer.write(changed)
+    links = reading.find_links(whole_bid())
+    assert len(links) == 3 and reading.find_links(changed.getvalue()) == links
 
 
 def test_a_page_full_of_lines_is_not_searched_for_cells(monkeypatch):
@@ -226,6 +369,52 @@ def test_the_same_pdf_is_read_once_and_values_are_never_overwritten(client, brin
     ends = next(f for f in body["facts"] if f["key"] == "closes_at")
     assert ends["differs"] and any(v["value"].startswith("2030-01-09") for v in ends["values"])
     assert newer["bid_id"] == bid.id and db.query(BidRequirement).filter_by(bid_id=bid.id).count() == 3
+
+
+def test_stored_pdfs_are_read_again_when_the_reader_is_better(client, bring, db, factory, monkeypatch):
+    real = gem_pdf.scan
+
+    def older(data, pages):
+        found = real(data, pages)
+        found.reading.items[0].title = "(Minimum 50% Local Content"
+        found.links[0]["label"] = "GeM category specification, (Minimum 50% Local Content"
+        found.warnings = ["Not found in this PDF: list of items."]
+        return found
+
+    monkeypatch.setattr(gem_pdf, "scan", older)
+    monkeypatch.setattr(gem_pdf, "READER", 1)
+    [item] = bring(whole_bid())
+    bid_id = item["bid_id"]
+    db.get(Bid, bid_id).emd_amount = 5
+    db.commit()
+    monkeypatch.undo()
+
+    def again():
+        monkeypatch.setattr(worker, "_outdated", None)  # the worker has just started
+        return [worker.read_again(factory), worker.read_again(factory)]
+
+    assert again() == [True, False]
+    db.expire_all()
+    body, _ = details(client, bid_id)
+    assert [line["title"] for line in body["boq"]] == ["Revolving Chair (V5)", "Office Table (V2)"]
+    assert not any("Local Content" in (k["label"] or "") for k in body["links"])
+    assert db.get(Bid, bid_id).emd_amount == 5
+    assert db.query(BidRequirement).filter_by(bid_id=bid_id).count() == 3 and len(body["terms"]) == 2
+    [shown] = client.get("/api/uploads").json()["items"]
+    assert shown["result"]["scan"]["warnings"] == [] and shown["result"]["scan"]["reader"] == gem_pdf.READER
+    assert again() == [False, False]
+
+    def outdated():
+        db.expire_all()
+        return gem_pdf.outdated(db)
+
+    monkeypatch.setattr(gem_pdf, "READER", gem_pdf.READER + 1)
+    assert [bid for bid, _ in outdated()] == [bid_id]
+    db.execute(update(StoredFile).values(removed_at=utcnow()))
+    assert outdated() == [], "only a PDF that is still stored"
+    db.execute(update(StoredFile).values(removed_at=None))
+    db.execute(update(Bid).values(closes_at=utcnow()))
+    assert outdated() == [], "nobody needs a closed bid"
 
 
 def test_a_pdf_without_the_layout_is_kept_and_says_so(client, bring, db):

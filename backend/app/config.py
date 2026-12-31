@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     max_files_per_upload: int = 100
     max_import_rows: int = 20_000
 
-    keep_bid_pdfs: bool = False  # otherwise a bid PDF is removed once it was read without problems
+    keep_bid_pdfs: bool = True  # otherwise a bid PDF is removed once it was read without problems
     downloads_path: Path | None = None  # this computer's Downloads folder, set by compose.downloads.yaml
 
     # Getting bids from GeM through Apify, a paid service. Without a token, bids come in by hand only.

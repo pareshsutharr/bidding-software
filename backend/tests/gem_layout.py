@@ -1,5 +1,6 @@
 """Invented bid PDFs drawn the way GeM draws its own: a border around every cell, labels in two languages."""
 
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,16 @@ import app
 FONT = "Test-Devanagari"
 pdfmetrics.registerFont(TTFont(FONT, Path(app.__file__).parent / "fonts" / "NotoSansDevanagari-Regular.ttf"))
 LEFT, RIGHT, STEP, THIN = 41, 553, 12, 0.75
+HEADING = "बिड विवरण/Bid Details"
+
+
+@dataclass
+class Piece:
+    """A part of a row that GeM cut at the end of a page. Its border goes on past the edge of the paper."""
+
+    cells: list[str]
+    above: bool = False
+    below: bool = False
 
 
 class Drawing:
@@ -51,6 +62,19 @@ class Drawing:
                 self.text(x0, top, cell)
         return bottom
 
+    def piece(self, piece: Piece, top: float) -> float:
+        bottom, middle = top - max(self._height(c) for c in piece.cells), (LEFT + RIGHT) / 2
+        y0, y1 = -300 if piece.below else bottom, 1200 if piece.above else top
+        self.border(LEFT, y0, middle, y1)
+        self.border(middle, y0, RIGHT, y1)
+        for x, cell in zip((LEFT, middle), piece.cells, strict=True):
+            self.text(x, top, cell)
+        if piece.above:  # the heading of the table once more, across the line in the middle
+            half = pdfmetrics.stringWidth(HEADING, FONT, 8) / 2
+            self.border(LEFT, top - STEP - 4, RIGHT, top)
+            self.pdf.drawString(middle - half, top - STEP, HEADING)
+        return bottom
+
     def _height(self, cell: Any) -> float:
         if isinstance(cell, list):
             return 8 + sum(1 + max(self._height(c) for c in row) for row in cell)
@@ -58,18 +82,20 @@ class Drawing:
 
 
 def gem_pdf(*pages: list[Any]) -> bytes:
-    """Each page is a list of lines (text, or text with a link) and rows (a list of cells)."""
+    """Each page is a list of lines (text, or text with a link), rows (a list of cells) and pieces of rows."""
     drawing = Drawing()
     for number, page in enumerate(pages, 1):
         drawing.pdf.setFont(FONT, 8)
         top = 800.0
         for part in page:
-            if isinstance(part, list):
+            if isinstance(part, Piece):
+                top = drawing.piece(part, top)
+            elif isinstance(part, list):
                 top = drawing.row(part, top)
             else:
                 drawing.text(LEFT, top, part)
                 top -= STEP + 4
-        drawing.text(290, 40, f"{number} / {len(pages)}")
+        drawing.text(290, 35, f"{number} / {len(pages)}")
         drawing.pdf.showPage()
     drawing.pdf.save()
     return drawing.buffer.getvalue()
@@ -109,7 +135,7 @@ def first_page(number: str = NUMBER, **changes: str | None) -> list[Any]:
     return [
         f"बिड संख्या/Bid Number: {number}",
         "दिनांक /Dated: 23-12-2029",
-        ["बिड विवरण/Bid Details"],
+        [HEADING],
         *([f"हिन्दी/{label}", value] for label, value in rows.items() if value is not None),
     ]
 

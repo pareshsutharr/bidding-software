@@ -2,13 +2,16 @@
 
 import os
 import time
+from collections import deque
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, false, select, update
 
-from app import downloads
+from app import downloads, jobs
 from app.config import get_settings
-from app.models import Bid, BidDocument, UploadItem
+from app.db import utcnow
+from app.models import Bid, BidDocument, DataSource, Job, UploadItem
+from app.worker import HANDLERS, read_own
 from tests.conftest import make_pdf
 from tests.gem_layout import whole_bid
 
@@ -17,6 +20,8 @@ from tests.gem_layout import whole_bid
 def folder(tmp_path, monkeypatch):
     monkeypatch.setattr(get_settings(), "downloads_path", tmp_path)
     monkeypatch.setattr(downloads, "_done", set())
+    monkeypatch.setattr(downloads, "_uncounted", {})
+    monkeypatch.setattr(downloads, "to_read", deque())
 
     def put(name, data, age=60):
         path = tmp_path / name
@@ -149,3 +154,75 @@ def test_a_new_pdf_is_noticed_once_and_without_the_database(folder, monkeypatch)
     assert downloads.something_new() is True
     monkeypatch.setattr(get_settings(), "downloads_path", None)
     assert downloads.something_new() is False
+
+
+def test_a_program_that_hangs_with_a_lock_keeps_no_pdf_out(folder, on, db, run_jobs):
+    """A worker on a computer that went to sleep held this row for many minutes, and nothing came in."""
+    state = lambda: on.get("/api/gem-downloads").json()  # noqa: E731
+
+    def locked(query):  # what the database answers to "for update skip locked"
+        wanted = getattr(query.statement, "_for_update_arg", None)
+        if (
+            wanted is not None
+            and wanted.skip_locked
+            and DataSource.__table__ in query.statement.get_final_froms()
+        ):
+            query.statement = query.statement.where(false())
+
+    folder("GeM-Bidding-7000001.pdf", whole_bid("GEM/2026/B/7000001"))
+    event.listen(db, "do_orm_execute", locked)
+    assert downloads.collect(db) == 1
+    run_jobs()
+    assert db.scalars(select(UploadItem)).one().status == "done"
+    folder("GeM-Bidding-7000002.pdf", whole_bid("GEM/2026/B/7000002"))
+    assert downloads.collect(db) == 1
+    assert state()["taken"] == 0
+    event.remove(db, "do_orm_execute", locked)
+    assert downloads.collect(db) == 0
+    assert (state()["taken"], state()["problem"]) == (2, None) and state()["last_at"]
+
+
+def test_each_pdf_is_saved_before_the_next_one_is_read(folder, on, db, monkeypatch):
+    for n in (1, 2, 3):
+        folder(f"GeM-Bidding-700000{n}.pdf", whole_bid(f"GEM/2026/B/700000{n}"))
+    real = downloads.store_original
+
+    def broken(db, user, name, *rest):
+        if name == "GeM-Bidding-7000002.pdf":
+            raise RuntimeError("no connection to the storage")
+        return real(db, user, name, *rest)
+
+    monkeypatch.setattr(downloads, "store_original", broken)
+    with pytest.raises(RuntimeError):
+        downloads.collect(db)
+    db.rollback()
+    assert names(db) == ["GeM-Bidding-7000001.pdf"]
+    monkeypatch.setattr(downloads, "store_original", real)
+    assert downloads.collect(db) == 2
+
+
+def test_the_worker_that_took_a_pdf_in_reads_it_and_the_queue_is_the_safety_net(folder, on, db, factory):
+    """A worker on another computer took such a job and failed, because it did not have the file."""
+
+    def last():
+        db.expire_all()
+        return db.scalars(select(UploadItem.status).order_by(UploadItem.id.desc())).first()
+
+    def later():
+        db.execute(update(Job).where(Job.kind == "process_upload").values(run_at=utcnow()))
+        db.commit()
+        while jobs.run_next(HANDLERS, factory):
+            pass
+
+    folder("GeM-Bidding-7000001.pdf", whole_bid("GEM/2026/B/7000001"))
+    assert downloads.collect(db) == 1
+    assert jobs.run_next(HANDLERS, factory) is False, "not for another worker yet"
+    assert [read_own(factory), last(), read_own(factory)] == [True, "done", False]
+    later()
+    assert last() == "done" and len(db.scalars(select(BidDocument)).all()) == 1
+
+    folder("GeM-Bidding-7000002.pdf", whole_bid("GEM/2026/B/7000002"))
+    assert downloads.collect(db) == 1
+    downloads.to_read.clear()  # this worker was stopped before it read the file
+    later()
+    assert last() == "done" and len(db.scalars(select(BidDocument)).all()) == 2

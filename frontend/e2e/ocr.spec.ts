@@ -112,5 +112,6 @@ test("a scanned file of the buyer is read, and every value waits for a yes", asy
 test("typing a bid by hand still works without any file", async ({ page }) => {
   await logIn(page, "executive");
   await addBid(page, `GEM/2026/B/5${String(Date.now()).slice(-8)}`);
-  await expect(page.getByText("scanned page")).toHaveCount(0);
+  await expect(page.getByText("Scanned pages are read by OCR on our own computer")).toBeVisible(); // the help text
+  await expect(page.getByText(/\d+ scanned pages? read by OCR|Reading the scanned pages/)).toHaveCount(0);
 });

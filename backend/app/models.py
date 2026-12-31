@@ -151,8 +151,8 @@ class StoredFile(Base):
     storage_key: Mapped[str] = mapped_column(String(300))
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = created()
-    removed_at: Mapped[datetime | None]  # a bid PDF is removed after it was read (bid_files.py)
-    # A person brought it back after that, so it stays.
+    removed_at: Mapped[datetime | None]  # a bid PDF can be removed after it was read (bid_files.py)
+    # It is never removed: every bid PDF is kept, or a person brought it back.
     kept: Mapped[bool] = mapped_column(server_default=text("false"), default=False)
     __table_args__ = (UniqueConstraint("company_id", "sha256"),)
 

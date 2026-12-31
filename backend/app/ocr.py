@@ -32,6 +32,7 @@ MOST_PAGES = 200
 FEW_LETTERS = 40  # a page with less text than this has no text of its own
 STAMP = 250  # over a scan, up to this much is a page number or the note of a digital signature
 CLEAR = 60  # Tesseract's own certainty, from 0 to 100
+LINE = 2  # points. Anything thinner is a line or a frame, not a letter
 
 
 class OcrFailed(AppError):
@@ -185,14 +186,14 @@ def is_scan(page: Any, letters: int) -> bool:
     wide, high = page.get_size()
     drawn = False
     for number, part in enumerate(page.get_objects(max_depth=3)):
-        drawn = drawn or part.type != pdfium_c.FPDF_PAGEOBJ_TEXT
-        if part.type == pdfium_c.FPDF_PAGEOBJ_IMAGE:
+        if part.type != pdfium_c.FPDF_PAGEOBJ_TEXT:
             x0, y0, x1, y1 = part.get_bounds()
-            if (x1 - x0) * (y1 - y0) >= 0.5 * wide * high:
+            drawn = drawn or min(x1 - x0, y1 - y0) > LINE
+            if part.type == pdfium_c.FPDF_PAGEOBJ_IMAGE and (x1 - x0) * (y1 - y0) >= 0.5 * wide * high:
                 return True
         if number >= 500:
             break
-    return drawn and letters < FEW_LETTERS  # letters drawn as shapes; an empty page is not a scan
+    return drawn and letters < FEW_LETTERS  # letters drawn as shapes. An empty page or frame is not a scan
 
 
 def _render(page: Any) -> Image.Image:

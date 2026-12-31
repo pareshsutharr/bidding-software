@@ -1,4 +1,4 @@
-"""After a bid PDF was read without problems, only what was read stays. A PDF that is still needed is kept."""
+"""Every bid PDF is kept. With KEEP_BID_PDFS off, only what was read stays, and a PDF that is still needed."""
 
 import pytest
 from sqlalchemy import select, update
@@ -21,6 +21,13 @@ from tests.conftest import make_pdf
 from tests.gem_layout import whole_bid
 
 NUMBER = "GEM/2026/B/7000001"
+
+
+@pytest.fixture(autouse=True)
+def remove(monkeypatch):
+    """Most tests here are about the removal. The setting is on by default."""
+    assert get_settings().keep_bid_pdfs is True
+    monkeypatch.setattr(get_settings(), "keep_bid_pdfs", False)
 
 
 @pytest.fixture
@@ -81,16 +88,26 @@ def test_the_pdf_goes_and_everything_read_from_it_stays(bring, client, db):
     assert bid_files.remove_read(db) == 0
 
 
-def test_the_downloads_folder_does_not_bring_a_removed_pdf_back(bring, db, executive, tmp_path, monkeypatch):
-    bring()
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_removed_pdf_comes_back_from_the_downloads_folder_when_pdfs_are_kept(
+    keep, bring, client, db, executive, tmp_path, monkeypatch, run_jobs
+):
+    bid_id = bring()["bid_id"]
     bid_files.remove_read(db)
+    monkeypatch.setattr(get_settings(), "keep_bid_pdfs", keep)
     monkeypatch.setattr(get_settings(), "downloads_path", tmp_path)
     monkeypatch.setattr(downloads, "_done", set())
     monkeypatch.setattr(downloads, "SETTLED_SECONDS", 0)
     (tmp_path / "GeM-Bidding-1.pdf").write_bytes(whole_bid(NUMBER))
     downloads.switch(db, executive, True)
-    assert downloads.collect(db) == 0
-    assert the_file(db).removed_at and len(db.scalars(select(UploadItem)).all()) == 1
+    assert [downloads.collect(db), downloads.collect(db)] == [int(keep), 0]
+    run_jobs()
+    file = the_file(db)
+    assert (file.removed_at is None, on_disk(file), file.kept) == (keep, keep, keep)
+    assert [i.status for i in db.scalars(select(UploadItem))] == ["done"] * (1 + keep)
+    status = client.get(f"/api/bids/{bid_id}/documents/{file.id}/link").status_code
+    assert status == (200 if keep else 404)
+    assert len(client.get(f"/api/bids/{bid_id}").json()["documents"]) == 1
 
 
 @pytest.mark.parametrize("way", ["upload", "documents tab"])
@@ -169,9 +186,11 @@ def test_a_file_that_is_used_elsewhere_stays(use, bring, client, db, company, ex
     assert bid_files.remove_read(db) == 0 and on_disk(the_file(db))
 
 
-def test_every_pdf_is_kept_when_the_setting_says_so(bring, db, monkeypatch):
-    bring()
+def test_every_pdf_is_kept_also_from_a_worker_with_another_setting(bring, db, monkeypatch):
     monkeypatch.setattr(get_settings(), "keep_bid_pdfs", True)
+    bring()
+    assert bid_files.remove_read(db) == 0
+    monkeypatch.setattr(get_settings(), "keep_bid_pdfs", False)
     assert bid_files.remove_read(db) == 0 and on_disk(the_file(db))
 
 

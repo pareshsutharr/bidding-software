@@ -103,7 +103,8 @@ def get_storage() -> Storage:
 def store_original(db: Session, user: User, filename: str, content_type: str, data: BinaryIO) -> StoredFile:
     """Keep the original bytes under their hash. The same file is stored once per company.
 
-    A bid PDF that was removed after reading comes back, and then stays."""
+    A bid PDF that was removed after reading comes back, and then stays. While every bid PDF is kept, each
+    file is marked, so that a worker with another setting on another computer leaves it alone too."""
     digest = hashlib.sha256()
     size = 0
     data.seek(0)
@@ -134,6 +135,7 @@ def store_original(db: Session, user: User, filename: str, content_type: str, da
             size_bytes=size,
             storage_key=key,
             created_by=user.id,
+            kept=get_settings().keep_bid_pdfs,
         )
         .on_conflict_do_nothing()
     )

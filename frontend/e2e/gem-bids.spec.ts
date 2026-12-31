@@ -44,7 +44,7 @@ const fromGem = (name: string, number: string, id: string) => ({
 });
 
 test("PDFs downloaded from GeM become full bids", async ({ page }) => {
-  test.setTimeout(120_000); // the app removes a PDF up to half a minute after it was read
+  test.setTimeout(120_000); // the worker tidies up twice a minute
   const id = String(Date.now()).slice(-8);
   const { choose, row } = await openUploads(page);
   await choose.setInputFiles([fromGem(`one-${id}.pdf`, `GEM/2026/B/5${id}`, id), file(`scan-${id}.pdf`, `no number ${id}`), { name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("not a pdf") }]);
@@ -76,21 +76,20 @@ test("PDFs downloaded from GeM become full bids", async ({ page }) => {
   await step(page, "Papers");
   await expect(page.getByText("OEM Authorization Certificate").first()).toBeVisible();
 
-  // Nothing in it needs a person, so the PDF goes. What was read stays, and the PDF can be brought back.
-  await expect(async () => {
-    await page.reload();
-    await step(page, "Check");
-    await expect(bidPdf.getByText(/read, then removed/)).toBeVisible({ timeout: 3000 });
-  }).toPass({ timeout: 60_000 });
-  await expect(bidPdf.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
-  await expect(page.getByText(/^Bid PDF, page 1$/).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "page 1", exact: true })).toHaveCount(0);
-  await step(page, "Papers");
+  // The PDF stays in the app, also after the worker has tidied up, and opens at the page of a value.
+  await page.waitForTimeout(35_000);
+  await page.reload();
   await expect(page.getByText(/bid PDF, page 1/).first()).toBeVisible();
   await step(page, "Check");
-  await page.getByLabel("Add a PDF to this bid").setInputFiles(fromGem("again.pdf", `GEM/2026/B/5${id}`, id));
-  await expect(bidPdf.getByRole("button", { name: "Open", exact: true })).toBeVisible();
   await expect(bidPdf.getByText(/original kept/)).toBeVisible();
+  await expect(bidPdf.getByText(/removed/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "page 1", exact: true }).first()).toBeVisible();
+  const [link] = await Promise.all([
+    page.waitForResponse((r) => /\/documents\/\d+\/link$/.test(r.url())),
+    bidPdf.getByRole("button", { name: "Open", exact: true }).click(),
+  ]);
+  const pdf = await page.request.get(new URL((await link.json()).url, page.url()).href);
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
 
   // After "Accept" the items of the PDF are listed without another press.
   await next(page).getByRole("button", { name: "Accept this bid" }).click();

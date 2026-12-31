@@ -22,7 +22,7 @@ from app.db import utcnow
 from app.details import FACTS, PDF
 from app.doctypes import guess_type, paper_names
 from app.errors import AppError
-from app.models import Bid, BidSourceDetails, StoredFile, User
+from app.models import Bid, BidSourceDetails, StoredFile, UploadItem, User
 from app.pdfs import pdf_lock
 from app.reading import (
     SCAN,
@@ -40,12 +40,18 @@ from app.reading import (
 from app.storage import get_storage
 
 log = logging.getLogger("gem_pdf")
+READER = 3  # one more when the reader gets better. The worker then reads the stored PDFs of open bids again
 MAX_PATHS = 2000  # lines drawn on one page; a real page has fewer than 200
+FOOT = 32  # GeM prints nothing but the page number below this height
 _HINDI = re.compile(r"[\u0900-\u097f]")
 _FOOTER = re.compile(r"\d+ / \d+")
-_HEADING = re.compile(r"(?P<title>.*\S)\s*\(\s*(?P<quantity>[\d,.]+)\s+(?P<unit>[A-Za-z][\w /.-]*?)\s*\)")
+_HEADING = re.compile(
+    r"(?P<title>.*\S)\s*\(\s*(?P<quantity>[\d,.]+)\s+(?P<unit>[A-Za-z][\w /.-]*?)?\s*\)"  # "( 1 )": a service
+    r"(?P<pac>\s*\(\s*Under PAC\s*\))?"  # the buyer takes only the make and model in the rows below it
+)
 _LOCAL = re.compile(
-    r"Minimum (\d+)% and (\d+)% Local\s+Content required for qualifying as Class 1 and Class 2 Local Supplier"
+    r"Minimum (\d+)%(?: and (\d+)%)? Local\s+Content required for qualifying as "
+    r"Class 1(?: and Class 2)? Local Supplier"
 )
 _ATC_FILE = re.compile(r"Buyer uploaded ATC document\s*Click here to view the file\.?")
 _SCOPE = re.compile(r"Scope of supply \(Bid price to include all cost components\)\s*:\s*(.+)", re.IGNORECASE)
@@ -68,6 +74,9 @@ class Cell:
 class Row:
     page: int
     cells: list[Cell]
+    cut: bool = False  # it goes on at the top of the next page
+    rest: bool = False  # it began on the page before
+    quote: str = ""  # of a row on several pages: words of it that stand together on `page`
 
 
 @dataclass
@@ -135,7 +144,8 @@ def _page_events(number: int, page: Any, links: list[dict[str, Any]]) -> Iterato
     words = page.get_textpage()
     rows: dict[tuple[float, float], list[Cell]] = defaultdict(list)
     for cell in _cells(page):
-        cell.text = clean(words.get_text_bounded(cell.x0, cell.y0, cell.x1, cell.y1))
+        if cell.y1 > FOOT:
+            cell.text = clean(words.get_text_bounded(cell.x0, max(cell.y0, FOOT), cell.x1, cell.y1))
         rows[(cell.y1, cell.y0)].append(cell)
 
     def between(low: float, high: float) -> Iterator[Event]:
@@ -154,7 +164,7 @@ def _page_events(number: int, page: Any, links: list[dict[str, Any]]) -> Iterato
         if top < at - 1:
             yield from between(top, at)
         cells.sort(key=lambda c: c.x0)
-        yield Row(number, cells)
+        yield Row(number, cells, cut=bottom < 0, rest=top > height)
         for link in links:
             middle = (link["rect"][1] + link["rect"][3]) / 2
             if bottom <= middle <= top:
@@ -171,9 +181,63 @@ def read_events(data: bytes) -> list[Event]:
     with pdf_lock:
         document = pdfium.PdfDocument(data)
         try:
-            return [e for n, page in enumerate(document, 1) for e in _page_events(n, page, links[n])]
+            events = [e for n, page in enumerate(document, 1) for e in _page_events(n, page, links[n])]
         finally:
             document.close()
+    return _whole_rows(events)
+
+
+def _whole_rows(events: list[Event]) -> list[Event]:
+    """GeM cuts a row at the end of a page. Each page then has a piece of it, one of them has the label, and
+    the heading of the table is printed again across the later pieces."""
+    whole: list[Event] = []
+    heading, begun, ends = "", None, 0
+    for event in events:
+        if not isinstance(event, Row):
+            whole.append(event)
+            continue
+        cells = event.cells
+        if len(cells) == 1 and _HINDI.search(cells[0].text):
+            heading = heading or cells[0].text
+            if event.page > 1 and cells[0].text.endswith(heading):
+                continue
+        if event.rest and len(cells) == 2:
+            _without(heading, cells)
+        if not any(c.text for c in cells):
+            continue  # only the border of a row that ended exactly with the page
+        if event.rest and begun and event.page == ends + 1 and len(cells) == len(begun.cells):
+            if english(cells[0].text) and not english(begun.cells[0].text):
+                begun.page, begun.quote = event.page, _some_words(cells)
+            elif not begun.quote:
+                begun.quote = _some_words(begun.cells)
+            for cell, more in zip(begun.cells, cells, strict=True):
+                cell.text = clean(f"{cell.text} {more.text}")
+        else:
+            whole.append(event)
+            begun = event if event.cut else None
+        ends = event.page
+    return whole
+
+
+def _without(heading: str, cells: list[Cell]) -> None:
+    """The heading stands across the line between both cells. Each has a part of it, and a letter that is on
+    the line is in both."""
+    label, value = cells
+    for size in range(len(heading), 2, -1):
+        if label.text.endswith(heading[:size]):
+            label.text = label.text.removesuffix(heading[:size]).strip()
+            part = next((h for h in (heading[size - 1 :], heading[size:]) if h and h in value.text), None)
+            value.text = clean(value.text.replace(part, " ", 1)) if part else value.text
+            return
+
+
+def _is_heading(text: str) -> bool:
+    """Short, and Hindi first. A value can have a Hindi word too: "Padlocks (ताले) as per IS 275"."""
+    return len(text) < 200 and bool(_HINDI.search(text[:8]))
+
+
+def _some_words(cells: list[Cell]) -> str:
+    return f"{english(cells[0].text)} … {cells[-1].text[:60]}"
 
 
 # --- values ----------------------------------------------------------------------------------------
@@ -356,13 +420,16 @@ class _Reader:
                 del self.facts["bis_required"]  # one item that needs it is enough
             self.fact("bis_required", answer, row.page, f"{label}: {cells[1].text}")
             return
+        if key in ("make", "model") and len(cells) == 2 and self._lines:
+            self._early.append(SpecFound(name=label, value=cells[1].text[:500]))
+            return
         self._lines = []
         if self.zone == "between" or len(cells) < 2 or key.startswith(_SKIP):
             return
         known = next((v for start, v in LABELS.items() if key.startswith(start)), None)
         if known is None and key != squash("Document required from seller"):
             heads = [(c.x0, english(c.text)) for c in cells]
-            if all(_HINDI.search(c.text) and name for c, (_, name) in zip(cells, heads, strict=True)):
+            if all(name and _is_heading(c.text) for c, (_, name) in zip(cells, heads, strict=True)):
                 self._header = heads  # a small table with headings, such as the pre-bid meeting
                 return
             if self._header and len(cells) == len(self._header):
@@ -373,7 +440,7 @@ class _Reader:
             return
         self.rows += 1
         value = cells[1].text
-        quote = f"{label}: {value}"
+        quote = row.quote or f"{label}: {value}"
         if key == squash("Document required from seller"):
             self._papers(row.page, label, value)
         elif known and self.fact(known[0], known[1](value), row.page, quote):
@@ -411,6 +478,7 @@ class _Reader:
         heading = any(
             squash(english(t)).startswith(("bidrequirement", "specificationparameter")) for t in texts
         )
+        heading |= [squash(english(t)) for t in texts] == ["specification", "values"]  # of a service
         if len(texts) in (2, 3) and not heading and self.items and texts[-1] != "View File" and texts[-2]:
             self.items[-1].specs.append(SpecFound(name=texts[-2][:200], value=texts[-1][:500]))
 
@@ -426,6 +494,10 @@ class _Reader:
             above = next((name for x, name in reversed(self._header) if abs(x - cell.x0) <= 3), "")
             if above in CONSIGNEE and cell.text:
                 values[CONSIGNEE[above]] = cell.text
+            elif above == "additionalrequirement" and cell.text:  # for a service, such as the number of days
+                extra = SpecFound(name="Additional requirement", value=cell.text[:500])
+                if extra not in self.items[-1].specs:
+                    self.items[-1].specs.append(extra)
         consignees = self.items[-1].consignees
         if "name" in values or not consignees:
             consignees.append(values | {"page": str(row.page)})
@@ -483,9 +555,7 @@ class _Reader:
     def _start_item(self, page: int) -> None:
         """The name is in the lines above. Only the first item has other text in front of its name."""
         lines = self._lines
-        local = next(
-            (i for i, t in enumerate(lines) if "Local" in t and re.search(r"\d+% and \d+%", t)), None
-        )
+        local = next((i for i, t in enumerate(lines) if re.search(r"Minimum \d+% .*Local", t)), None)
         lines = lines[:local] if local is not None else lines
         size = len(lines) if self.items else 1
         if not self.items:
@@ -497,8 +567,10 @@ class _Reader:
         heading = _HEADING.fullmatch(text)
         item = Item(page, text[:2000], specs=self._early)
         if heading:
-            item.title, item.unit = heading["title"], heading["unit"]
+            item.title, item.unit = heading["title"], heading["unit"] or ""
             item.quantity = Decimal(heading["quantity"].replace(",", ""))
+            if heading["pac"]:
+                item.specs.insert(0, SpecFound(name="Under PAC", value="Yes"))
         self.items.append(item)
         self.zone, self._lines, self._early, self._header = "item", [], [], []
 
@@ -539,10 +611,16 @@ class _Reader:
             if files == 0 or not text.strip().endswith(":"):
                 kept.append(TermFound(text=clean(text), page=term.page))
         lines = [self._item_found(i) for i in self.items if i.title]
+        nameless = [str(i.page) for i in self.items if not i.title]
         reading = Reading(
             facts=list(self.facts.values()), items=lines, required_documents=self.papers, added_terms=kept
         )
-        return Scan(reading, self.more, self.links, self.atc_file, self._warnings(lines))
+        warnings = self._warnings(lines)
+        if nameless:
+            warnings.append(
+                f"An item without a name was left out. See page {', '.join(nameless)} of the PDF."
+            )
+        return Scan(reading, self.more, self.links, self.atc_file, warnings)
 
     def _derive(self) -> None:
         facts = self.facts
@@ -560,11 +638,14 @@ class _Reader:
         boq = next((m for m in self.more if m["label"] == "BOQ Title"), None)
         if boq:
             self.fact("bid_type", "boq", boq["page"], f"BOQ Title: {boq['value']}")
+        elif service := self._contract_period():
+            self.fact("bid_type", "service", service["page"], f"{service['label']}: {service['value']}")
         elif self.items and all(i.unit for i in self.items):
             self.fact("bid_type", "product", self.items[0].page, self.items[0].title)
         for page, text in enumerate(self.pages.text, 1):
             if local := _LOCAL.search(clean(text)):
-                share = f"{local[1]}% for a Class 1 local supplier, {local[2]}% for Class 2"
+                share = f"{local[1]}% for a Class 1 local supplier"
+                share += f", {local[2]}% for Class 2" if local[2] else ""
                 self.add("Local content needed", share, page)
                 break
         for term in self.terms:
@@ -576,6 +657,10 @@ class _Reader:
                     f"Scope of supply (Bid price to include all cost components) : {scope[1][:200]}",
                 )
         self._derive_delivery()
+
+    def _contract_period(self) -> dict[str, Any] | None:
+        """This row is in every bid for a service, and in no other. Such a bid has no total quantity."""
+        return next((m for m in self.more if m["label"].startswith("Contract Period")), None)
 
     def _derive_delivery(self) -> None:
         places = [c for i in self.items for c in i.consignees]
@@ -626,13 +711,19 @@ class _Reader:
     def _warnings(self, lines: list[ItemFound]) -> list[str]:
         """What a person should look at, because the document did not add up or a main detail is missing."""
         out = []
-        missing = [FACTS[k][1].lower() for k in ("title", "quantity", "ministry") if k not in self.facts]
-        if not self.papers:
+        needed = ["title", "quantity", "ministry"]
+        if self._contract_period():
+            needed.remove("quantity")
+        missing = [FACTS[k][1].lower() for k in needed if k not in self.facts]
+        asked = self.pages.find("Document required from seller", 1)
+        if not self.papers and asked:
             missing.append("documents the seller must give")
         if not lines:
             missing.append("list of items")
         if missing:
             out.append(f"Not found in this PDF: {', '.join(missing)}.")
+        if not self.papers and not asked:
+            out.append("This PDF has no list of documents that the seller must give.")
         known = [Decimal(i.quantity) for i in lines if i.quantity]
         total = self.facts.get("quantity")
         if total and known and len(known) == len(lines) and sum(known) != Decimal(total.value):
@@ -674,7 +765,8 @@ def scans(db: Session, bid_id: int) -> dict[str, dict[str, Any]]:
 
 def scan_file(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str, Any]:
     """Read the whole file and save what it says. The file is kept whatever happens. The caller commits."""
-    if done := scans(db, bid.id).get(str(file.id)):
+    done = scans(db, bid.id).get(str(file.id))
+    if done and done.get("reader", 1) >= READER:
         return done
     try:
         with db.begin_nested():
@@ -705,6 +797,7 @@ def _scan_file(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str
         "atc_file": found.atc_file,
         "warnings": found.warnings,
         "scanned": pages.scanned,
+        "reader": READER,
         "at": utcnow().isoformat(),
     }
     apply_reading(
@@ -722,3 +815,38 @@ def _scan_file(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str
         },
     )
     return counts
+
+
+def outdated(db: Session) -> list[tuple[int, int]]:
+    """(bid, file) of each stored PDF of an open bid that an older reader has read, the newest bids first."""
+    query = (
+        select(Bid.id, BidSourceDetails.data["scans"])
+        .join(BidSourceDetails, BidSourceDetails.bid_id == Bid.id)
+        .where(BidSourceDetails.source == PDF, Bid.closes_at > utcnow())
+        .order_by(Bid.id.desc())
+    )
+    old = [
+        (bid_id, int(file_id))
+        for bid_id, files in db.execute(query)
+        for file_id in sorted(files or {}, key=int)  # what the newest file says counts
+        if files[file_id].get("reader", 1) < READER
+    ]
+    here = select(StoredFile.id).where(
+        StoredFile.id.in_({f for _, f in old}), StoredFile.removed_at.is_(None)
+    )
+    stored = set(db.scalars(here))
+    return [(bid_id, file_id) for bid_id, file_id in old if file_id in stored]
+
+
+def read_again(db: Session, bid_id: int, file_id: int) -> None:
+    """With the reader of today. What a person entered or confirmed on the bid stays as it is."""
+    bid, file = db.get_one(Bid, bid_id), db.get_one(StoredFile, file_id)
+    actor = db.get(User, file.created_by) if file.created_by else None
+    if actor is None:
+        return
+    scanned = scan_file(db, bid, file, actor)
+    if "problem" not in scanned:
+        for item in db.scalars(select(UploadItem).where(UploadItem.file_id == file_id)):
+            if "scan" in item.result:
+                item.result = {**item.result, "scan": scanned}
+    db.commit()

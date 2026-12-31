@@ -111,20 +111,21 @@ Press **Start fetching** in Chrome on the computer that runs the app, with the D
 - If GeM does not send a PDF, for example because it shows a check for robots, everything stops after that one. **Go on** then uses a small window, so that you can see what GeM shows. The app never tries to get around it.
 - It also stops when no PDF reaches the app, for example because this is another computer. "Fetch bids" then leaves the PDFs out in that browser, until "Read all PDFs" works there. A PDF that did not come is tried once more.
 - Closed bids, bids you said no to, and bids typed in by hand are left out.
-- The PDFs stay in your Downloads folder. You can delete them there once they are read.
+- Each PDF is stored in the app, so you can delete the ones in your Downloads folder once they are read.
+- Run the app with the worker on **one** computer only when the database is at Supabase. A second worker, above all with an older version, does the same work twice, uses up the few connections that Supabase allows, and follows its own settings.
 
 ### By hand, without Apify
 
 On GeM, search the keyword and press the number of each bid you want. Its PDF downloads. Add it under **Find bids, Upload files**, up to 100 at a time, or let it come in by itself from the Downloads folder (see below). The app then reads the whole PDF.
 
-### The app keeps what it read, not the PDF
+### The app keeps every PDF
 
-When everything in a bid PDF was read without problems, the app removes its own copy about half a minute later. Every detail stays, with its page number and the exact words. The file in your Downloads folder is not touched.
+Every bid PDF is stored in the app, with everything read from it. Open it on the Check step of the bid with **Open**, also from another computer. A bid PDF is about 0.15 MB, so 1,000 of them take about 150 MB.
 
-- A PDF stays when a person has to look at it: it could not be read, a main detail is missing, or AI was asked to read it and has not finished.
-- A removed PDF cannot be opened from the app, so check a doubtful value in your own copy or on GeM. To open it in the app or read it with AI, add it again on the Check step of the bid. Then it stays.
+- A PDF that an earlier version of the app removed comes back by itself while it is still in the Downloads folder. Otherwise add it again on the Check step.
+- When a new version of the app can read better, it reads the stored PDFs of open bids again by itself, whenever it has nothing else to do. What you entered or confirmed stays.
+- To save space, set `KEEP_BID_PDFS=false` in `.env` and run `docker compose up -d`. The app then removes its copy of a new PDF about half a minute after everything in it was read without problems, and keeps the details with their page numbers and exact words. A PDF that a person has to look at stays, and so does each PDF that came in before.
 - Company papers, letterhead, packages and acknowledgements are never removed.
-- To keep every bid PDF from now on, set `KEEP_BID_PDFS=true` in `.env` and run `docker compose up -d`.
 
 ### What is read
 
@@ -139,7 +140,7 @@ What is read and saved, without AI and at no cost: dates, buyer, quantity, estim
 - Scanned pages (pictures of a page) are read by OCR, see below. A scan always asks you to check its bid number.
 - "Also read each PDF with AI" is off. It costs about $0.10 for a short bid and can find special conditions in the text of the terms. It adds to what was read and never replaces it. When today's limit (`AI_READS_PER_DAY`) is used up, the Upload files page says which PDFs AI did not read.
 
-The reader was checked by hand on two real bids for goods. A bid for services has a different layout, which has not been tried yet. If the app does not recognise the layout, it says so and takes no values from the file.
+The reader was checked by hand on two real bids for goods, and in December 2026 on 547 real bids, 14 of them for services. In every one the item list was found, and where GeM prints a total quantity, the items add up to it. Bids for one make only (PAC) show the make and model with each item. GeM prints no total quantity on a bid for services, so it stays "Not known" there. If the app does not recognise the layout, it says so and takes no values from the file.
 
 ### Scans and OCR
 

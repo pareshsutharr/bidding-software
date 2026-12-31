@@ -11,11 +11,11 @@ import { formatNumber } from "@/lib/format";
 import { insidePage, smallWindow, type Place } from "@/lib/pdf-place";
 import { IDLE, PdfRun, type Arrived, type RunState, type Waiting } from "@/lib/pdf-run";
 
-type Pdfs = Waiting & { read: number; folder: boolean };
+type Pdfs = Waiting & { read: number; folder: boolean; taken: number };
 const KEY = ["gem-pdfs"];
 const load = () => api<Pdfs>("/gem/pdfs");
 const NEEDS_WINDOW = "gem-pdfs-window"; // GeM never gave this browser a PDF without the small window
-const NOT_HERE = "gem-pdfs-not-here"; // PDFs downloaded with this browser do not reach the app
+const NOT_HERE = "gem-pdfs-not-here"; // PDFs downloaded with this browser do not reach the app. It holds how many had come in until then
 
 // Outside of React, so that it goes on while the person opens other pages of the app.
 let state: RunState = IDLE;
@@ -51,10 +51,14 @@ function begin(client: QueryClient) {
   }
   const here = place;
   refused = false;
-  let shown = 0;
+  let shown = 0, taken = 0;
   run = new PdfRun({
     ...here,
-    arrived: (ids) => api<Arrived>(`/gem/pdfs/arrived?${ids.map((id) => `bid=${id}`).join("&")}`),
+    arrived: async (ids) => {
+      const seen = await api<Arrived>(`/gem/pdfs/arrived?${ids.map((id) => `bid=${id}`).join("&")}`);
+      taken = seen.taken;
+      return seen;
+    },
     waiting: load,
     time: () => Date.now(),
   }, (next) => {
@@ -64,7 +68,7 @@ function begin(client: QueryClient) {
     if (ended) {
       refused = here.look() === "other";
       if (refused && !window_ && next.came === 0) localStorage.setItem(NEEDS_WINDOW, "1");
-      if (next.message.startsWith("No PDF came in")) localStorage.setItem(NOT_HERE, "1");
+      if (next.message.startsWith("No PDF came in")) localStorage.setItem(NOT_HERE, String(taken));
       clock?.terminate();
       void awake?.release();
       here.end();
@@ -89,9 +93,11 @@ const WIDE = "(min-width: 48rem)"; // on a phone the PDFs would stay there
 /** For "Fetch bids": the PDFs come along by themselves, where this browser can bring them to the app. */
 export function useBringPdfs() {
   const client = useQueryClient();
-  const folder = useQuery({ queryKey: KEY, queryFn: load, enabled: useCan()("work_bids") }).data?.folder ?? false;
+  const pdfs = useQuery({ queryKey: KEY, queryFn: load, enabled: useCan()("work_bids") }).data;
+  // When more PDFs came in since then, the app was only slow or not running, so it is tried again.
+  const hopeless = () => localStorage.getItem(NOT_HERE) === String(pdfs?.taken);
   return {
-    can: () => folder && window.matchMedia(WIDE).matches && !localStorage.getItem(NOT_HERE),
+    can: () => !!pdfs?.folder && window.matchMedia(WIDE).matches && !hopeless(),
     start: () => begin(client),
   };
 }

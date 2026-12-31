@@ -12,7 +12,7 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `backup_reports` | What `scripts/backup.sh` reported after each run. About the whole server, so without a company |
 | `bids` | The current state of each bid. Unique by company and bid number |
 | `bid_versions` | A full copy of the bid at each version, with the differences. Append-only |
-| `stored_files`, `bid_documents` | Original files, found by SHA-256 hash, and which bids they belong to. `removed_at` is set when a bid PDF was removed after reading; the row stays, so the same PDF is not taken in again. `kept` means a person brought it back, so it is not removed a second time |
+| `stored_files`, `bid_documents` | Original files, found by SHA-256 hash, and which bids they belong to. `kept` marks a file that is never removed: every bid PDF unless `KEEP_BID_PDFS` is off, and one that a person brought back. `removed_at` is set when a bid PDF was removed after reading; the row stays, so the same PDF is not taken in again. |
 | `file_texts` | What the worker found when it looked into a file, one row per file. `scans` holds the words of each scanned page of a buyer's file, without email addresses. `dates` holds the expiry dates printed in one of our papers, each with its page and words; the rest of our papers' text is not kept. `status` is `reading`, `done` or `failed` |
 | `upload_items` | Each uploaded file and its result. For a bid PDF, `result.scan` counts what was read from it, or says why it could not be read |
 | `data_sources`, `sync_runs` | Bid sources, their settings, and run history with maximum and actual cost |
