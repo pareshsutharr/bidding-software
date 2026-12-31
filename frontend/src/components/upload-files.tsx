@@ -35,7 +35,10 @@ export function UploadBox({ title, accept, label, read = false, children }: { ti
       if (read) form.append("read", "yes");
       return api<Result>("/uploads", { method: "POST", body: form });
     },
-    onSettled: () => client.invalidateQueries({ queryKey: ["uploads"] }),
+    onSettled: async () => {
+      await client.cancelQueries({ queryKey: ["uploads"] }); // a list that is still on its way does not have the new files
+      return client.invalidateQueries({ queryKey: ["uploads"] });
+    },
   });
   const pick = (files: FileList | null) => {
     if (files?.length && !send.isPending) send.mutate([...files]);

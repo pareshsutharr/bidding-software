@@ -214,6 +214,7 @@ Optional. The pages and the API then run on Vercel. The database is at Supabase,
    | `DB_CONNECTIONS` | `3` |
    | `STORAGE_BACKEND`, `S3_BUCKET`, `S3_ENDPOINT_URL`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | the same as in `.env` |
    | `MAX_UPLOAD_MB` | `4` |
+   | `APIFY_TOKEN` | the same as in `.env`. Without it, Fetch bids and Update Status refuse on the site. |
 
 3. Push to GitHub. Vercel builds and publishes the site. Without these settings the API refuses to start.
 

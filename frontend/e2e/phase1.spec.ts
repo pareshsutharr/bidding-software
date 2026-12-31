@@ -130,3 +130,23 @@ test("approvals work on a phone, and a manager can say no with a reason", async 
   await step(page, "Check");
   await fits(page);
 });
+
+test("a file added while the list is still loading shows up at once", async ({ page }) => {
+  await logIn(page, "executive");
+  let slow = true;
+  await page.route("**/api/uploads", async (route) => {
+    if (route.request().method() !== "GET" || !slow) return route.continue();
+    slow = false;
+    const before = await route.fetch(); // the list from before the upload, which arrives after it
+    await page.waitForTimeout(2500);
+    await route.fulfill({ response: before }).catch(() => {}); // the page may no longer want it
+  });
+  await page.goto("/uploads");
+  const name = `early-${Date.now()}.pdf`;
+  await page.getByLabel("Choose bid files").setInputFiles([{ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 broken") }]);
+  const row = page.getByRole("listitem").filter({ hasText: name });
+  await expect(row.getByText("could not be opened")).toBeVisible({ timeout: 7000 });
+  await row.getByRole("button", { name: "Dismiss" }).click();
+  await expect(row.getByText("Dismissed")).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" }); // the slow answer may still be on its way
+});
