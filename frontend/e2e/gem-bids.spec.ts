@@ -264,64 +264,56 @@ async function insteadOfGem(page: Page, answer: (n: string) => Buffer | null) {
     if (!file) return route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Please wait and try again</h1>" });
     await route.fulfill({ contentType: "application/pdf", headers: { "Content-Disposition": `attachment; filename=GeM-Bidding-${n}.pdf` }, body: file });
   });
-  // The person's own browser saves downloads in the Downloads folder.
-  page.context().on("page", (p) => p.on("download", (d) => d.saveAs(join(DOWNLOADS!, d.suggestedFilename()))));
 }
+type Pdfs = { read: number; waiting: { bid_id: number; bid_number: string; url: string }[]; folder: boolean; fetching: boolean };
 
-test("one button gets the PDFs of all bids, and the app reads them", async ({ page }) => {
+test("Fetch bids also brings the PDF of every bid, and the app reads them meanwhile", async ({ page }) => {
   test.skip(!DOWNLOADS || !FETCH, "E2E_DOWNLOADS or E2E_APIFY is not set");
   test.setTimeout(240_000);
   const id = String(Date.now()).slice(-8);
-  const restore = await onlyKeywords(page, `Bench ${id}`);
+  const restore = await onlyKeywords(page, `Bench ${id}`, `Stool ${id}`);
   const files = new Set<string>();
-  type Pdfs = { read: number; waiting: { bid_id: number; bid_number: string; url: string }[]; folder: boolean };
-  const pdfs = async (): Promise<Pdfs> => (await page.request.get("/api/gem/pdfs")).json();
   try {
-    const before = new Set((await pdfs()).waiting.map((w) => w.bid_id));
-    await page.request.post("/api/gem/fetch", { headers: HEADERS });
-    const mine = async () => (await pdfs()).waiting.filter((w) => !before.has(w.bid_id));
-    await expect.poll(async () => (await mine()).length, { timeout: 60_000 }).toBe(3);
-    // Other tests leave bids behind. Here only the three new ones are asked for.
+    // Other tests leave bids behind. Here only the new ones are asked for.
+    const before = new Set(((await (await page.request.get("/api/gem/pdfs")).json()) as Pdfs).waiting.map((w) => w.bid_id));
+    let first = 0;
     await page.context().route("**/api/gem/pdfs", async (route) => {
       const all: Pdfs = await (await route.fetch()).json();
-      await route.fulfill({ json: { ...all, waiting: all.waiting.filter((w) => !before.has(w.bid_id)) } });
+      const waiting = all.waiting.filter((w) => !before.has(w.bid_id));
+      first ||= waiting[0]?.bid_id ?? 0;
+      await route.fulfill({ json: { ...all, waiting } });
     });
-    const [first] = await mine();
-    let refuse = true;
     await insteadOfGem(page, (n) => {
-      if (refuse) return null;
       files.add(join(DOWNLOADS!, `GeM-Bidding-${n}.pdf`));
       return fromGem("", `GEM/2026/B/${n}`, `${id} ${n}`).buffer;
     });
+    page.on("download", (d) => d.saveAs(join(DOWNLOADS!, d.suggestedFilename()))); // as the person's own browser does
+    let windows = 0;
+    page.on("popup", () => (windows += 1));
 
-    await page.request.put("/api/gem-downloads", { headers: HEADERS, data: { enabled: false } });
+    await page.goto("/uploads");
+    const watch = page.getByRole("switch", { name: "Watch the Downloads folder" });
+    if (!(await watch.isChecked())) await watch.click();
+    await expect(watch).toBeChecked();
     await page.goto("/inbox");
+    await page.getByRole("button", { name: "Fetch bids" }).click();
+    const dialog = page.getByRole("dialog", { name: "Fetch bids from GeM" });
+    await expect(dialog.getByText("PDF of every bid")).toBeVisible();
+    await dialog.getByRole("button", { name: "Start fetching" }).click();
+    await expect(dialog.getByRole("status", { name: "PDFs" })).toBeVisible();
+    await expect(dialog.getByText(/keyword [12] of 2/)).toBeVisible();
+    // The first PDFs are read while the bids are still being fetched.
+    await expect(dialog.getByRole("status", { name: "PDFs" })).toHaveText(/^[1-5] of [1-6] PDFs read/, { timeout: 60_000 });
+    await dialog.getByRole("button", { name: /Close window|Cancel/ }).click();
     const panel = section(page, "Bid PDFs");
-    await expect(panel.getByText("3 open bids are without their PDF")).toBeVisible();
-    await expect(panel.getByRole("button")).toHaveCount(0);
-    await panel.getByRole("link", { name: "Turn on the Downloads folder first" }).click();
-    await page.getByRole("switch", { name: "Watch the Downloads folder" }).click();
-    await expect(page.getByRole("switch", { name: "Watch the Downloads folder" })).toBeChecked();
+    await expect(panel.getByRole("status")).toHaveText(/ PDFs read/);
+    await page.getByRole("link", { name: /^My bids/ }).first().click(); // it goes on while the person works
+    await page.getByRole("link", { name: /^Home/ }).first().click();
+    await expect.poll(async () => ((await (await page.request.get("/api/gem/pdfs")).json()) as Pdfs).waiting.filter((w) => !before.has(w.bid_id)).length + (files.size < 6 ? 1 : 0), { timeout: 120_000 }).toBe(0);
+    await expect(panel).toBeHidden({ timeout: 40_000 }); // all six are read
+    expect([files.size, windows]).toEqual([6, 0]);
 
-    // GeM shows a page and no PDF: nothing more is asked, and the page stays open for the person.
-    await page.goto("/");
-    const [refused] = await Promise.all([page.waitForEvent("popup"), panel.getByRole("button", { name: "Read all PDFs" }).click()]);
-    await expect(panel.getByRole("alert")).toContainText("GeM showed a page instead of a PDF", { timeout: 20_000 });
-    await expect(refused.getByText("Please wait and try again")).toBeVisible();
-    expect(await refused.evaluate(() => window.opener)).toBe(null);
-    await refused.close();
-
-    refuse = false;
-    const [small] = await Promise.all([page.waitForEvent("popup"), panel.getByRole("button", { name: "Go on" }).click()]);
-    await expect(small.getByText("Keep this window open.")).toBeVisible();
-    await expect(panel.getByRole("status")).toHaveText(/ of 3 PDFs read/);
-    await page.getByRole("link", { name: /^Find bids/ }).first().click(); // it goes on while the person works
-    await expect(panel.getByRole("status")).toHaveText(/^[12] of 3 PDFs read/, { timeout: 60_000 });
-    await expect(panel).toBeHidden({ timeout: 90_000 }); // all three are read
-    await expect.poll(() => small.isClosed()).toBe(true);
-    expect(files.size).toBe(3);
-
-    await page.goto(`/bids/${first.bid_id}`);
+    await page.goto(`/bids/${first}`);
     await page.getByText("More from the bid PDF").click();
     await page.getByText("2 specifications").click();
     await expect(page.getByText("450 mm").first()).toBeVisible();
@@ -333,13 +325,33 @@ test("one button gets the PDFs of all bids, and the app reads them", async ({ pa
   }
 });
 
-test("the button for PDFs says so when the browser blocks its window, and is not on a phone", async ({ page }) => {
+test("when GeM sends a page and no PDF, it stops, and then shows that page in a small window", async ({ page }) => {
+  test.setTimeout(90_000);
   await login(page, "executive");
-  await page.context().route("**/api/gem/pdfs", (route) => route.fulfill({ json: { read: 0, folder: true, waiting: [{ bid_id: 1, bid_number: "GEM/2026/B/1", url: "https://bidplus.gem.gov.in/showbidDocument/1" }] } }));
+  let asked = 0;
+  let folder = false;
+  await page.context().route("**/api/gem/pdfs", (route) => route.fulfill({ json: { read: 0, folder, fetching: false, waiting: [1, 2, 3].map((n) => ({ bid_id: n, bid_number: `GEM/2026/B/${n}`, url: `https://bidplus.gem.gov.in/showbidDocument/${n}` })) } }));
+  await insteadOfGem(page, () => { asked += 1; return null; });
   await page.goto("/inbox");
   const panel = section(page, "Bid PDFs");
-  await page.evaluate(() => { window.open = () => null; });
+  await expect(panel.getByText("3 open bids are without their PDF")).toBeVisible();
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Turn on the Downloads folder first" })).toHaveAttribute("href", "/uploads");
+
+  folder = true;
+  await page.reload();
   await panel.getByRole("button", { name: "Read all PDFs" }).click();
+  await expect(panel.getByRole("alert")).toContainText("GeM did not send the PDF", { timeout: 20_000 });
+  expect(asked).toBe(1); // nothing more is asked for
+  const [small] = await Promise.all([page.waitForEvent("popup"), panel.getByRole("button", { name: "Go on" }).click()]);
+  await expect(small.getByText("Keep this window open.")).toBeVisible();
+  await expect(panel.getByRole("alert")).toContainText("Read it in the small window", { timeout: 20_000 });
+  await expect(small.getByText("Please wait and try again")).toBeVisible();
+  expect(await small.evaluate(() => window.opener)).toBe(null);
+  expect(asked).toBe(2);
+
+  await page.evaluate(() => { window.open = () => null; });
+  await panel.getByRole("button", { name: "Go on" }).click();
   await expect(panel.getByRole("alert")).toContainText("Allow pop-ups");
   await fits(page);
   await page.setViewportSize(PHONE);

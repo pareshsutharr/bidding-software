@@ -27,7 +27,7 @@ from app.storage import store_original
 
 KIND = "downloads_folder"
 NAME = re.compile(r"GeM-Bidding-\d+.{0,12}\.pdf", re.IGNORECASE)  # a second copy gets " (1)" or "-2"
-SETTLED_SECONDS = 3  # the browser may still be writing a younger file
+SETTLED_SECONDS = 1  # a browser gives a download its real name only when it is complete. This is for safety
 
 _done: set[tuple[Any, ...]] = set()  # files this worker has looked at, so that each is read once
 _noticed: set[tuple[Any, ...]] = set()  # files that were there at the last call of something_new

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { PdfProgress, stopPdfs, useBringPdfs } from "@/components/bid-pdfs";
 import { ErrorState, Loading } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,10 +25,11 @@ const useFetch = (open = false) =>
 /** Whether bids are coming in right now. */
 export const useFetching = () => useFetch().data?.fetch?.state === "running";
 
-/** The one button for new bids. The server does the work, for every active keyword. */
+/** The one button for new bids. The server gets them, for every active keyword, and this browser their PDFs. */
 export function FetchBids() {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const pdfs = useBringPdfs();
   const status = useFetch(open);
   const running = status.data?.fetch?.state === "running";
   useEffect(() => {
@@ -41,7 +43,12 @@ export function FetchBids() {
     };
   }, [running, client]);
   const onSuccess = (data: FetchStatus) => client.setQueryData(KEY, data);
-  const start = useMutation({ mutationFn: () => api<FetchStatus>("/gem/fetch", { method: "POST" }), onSuccess });
+  const start = useMutation({
+    mutationFn: () => api<FetchStatus>("/gem/fetch", { method: "POST" }),
+    onSuccess,
+    // Also when no new bid can be fetched right now: other bids may still be without their PDF.
+    onSettled: () => { if (pdfs.can()) pdfs.start(); },
+  });
   const stop = useMutation({ mutationFn: () => api<FetchStatus>("/gem/fetch/stop", { method: "POST" }), onSuccess });
   const change = (yes: boolean) => {
     setOpen(yes);
@@ -61,21 +68,23 @@ export function FetchBids() {
           <DialogHeader><DialogTitle>Fetch bids from GeM</DialogTitle></DialogHeader>
           {status.isPending ? <Loading rows={3} />
             : status.isError ? <ErrorState error={status.error} retry={status.refetch} />
-            : running ? <Running fetch={status.data.fetch!} stopping={stop.isPending || stop.isSuccess} onStop={() => stop.mutate()} onClose={() => change(false)} />
-            : <Ready status={status.data} starting={start.isPending} error={start.error} onStart={() => { stop.reset(); start.mutate(); }} onClose={() => change(false)} />}
+            : running ? <Running fetch={status.data.fetch!} stopping={stop.isPending || stop.isSuccess} onStop={() => { stopPdfs(); stop.mutate(); }} onClose={() => change(false)} />
+            : <Ready status={status.data} withPdfs={open && pdfs.can()} starting={start.isPending} error={start.error} onStart={() => { stop.reset(); start.mutate(); }} onClose={() => change(false)} />}
         </DialogContent>
       </Dialog>
     </>
   );
 }
 
-function Ready({ status, starting, error, onStart, onClose }: { status: FetchStatus; starting: boolean; error: Error | null; onStart: () => void; onClose: () => void }) {
+function Ready({ status, withPdfs, starting, error, onStart, onClose }: { status: FetchStatus; withPdfs: boolean; starting: boolean; error: Error | null; onStart: () => void; onClose: () => void }) {
   return (
     <>
       {error ? <ErrorState error={error} /> : status.problem ? <ErrorState error={new Error(status.problem)} /> : status.fetch && <Outcome fetch={status.fetch} onClose={onClose} />}
       <DialogDescription>
         Reads <strong className="font-semibold text-foreground">every page</strong> of the GeM search for each of your <Link href="/keywords" onClick={onClose} className="font-medium text-primary hover:underline">active keywords</Link> ({formatNumber(status.keywords)}), reads the bid document of every new bid and scores it against your company profile.
       </DialogDescription>
+      {withPdfs && <p className="text-muted-foreground">At the same time your browser downloads the <strong className="font-semibold text-foreground">PDF of every bid</strong>, and the app reads it. Keep this tab open. If Chrome asks to download several files, press Allow.</p>}
+      <PdfProgress />
       <p className="text-muted-foreground">New bids appear under Find bids as they come in. You can close this window, or stop at any time and start again later.</p>
       <p className="text-xs text-muted-foreground">Uses your Apify credit: about half a cent for each new bid, and {formatDollars(status.left_today)} more at most today.</p>
       <DialogFooter>
@@ -119,6 +128,7 @@ function Running({ fetch, stopping, onStop, onClose }: { fetch: Fetch; stopping:
         {fetch.message && <p className="text-amber-900">{fetch.message}</p>}
         <Notes fetch={fetch} />
       </div>
+      <PdfProgress />
       <DialogDescription>Many bids take a while. You can close this window and go on working. New bids appear under Find bids as they come in.</DialogDescription>
       <DialogFooter>
         <Button variant="outline" disabled={stopping} onClick={onStop}>Stop</Button>

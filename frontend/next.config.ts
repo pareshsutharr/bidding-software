@@ -11,6 +11,7 @@ const policy = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
+  "frame-src 'self' https://*.gem.gov.in", // bid PDFs are downloaded in a frame that is out of sight
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",

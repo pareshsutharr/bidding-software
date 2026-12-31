@@ -8,7 +8,7 @@ from app import downloads
 from app.config import get_settings
 from app.db import utcnow
 from app.details import APIFY, PDF, save_details
-from app.models import BidScore, Company
+from app.models import BidScore, Company, DataSource
 from tests.gem_layout import whole_bid
 from tests.test_downloads import folder, on  # noqa: F401  (fixtures)
 
@@ -50,7 +50,7 @@ def test_open_bids_without_their_pdf_are_listed_the_most_useful_first(fetched, l
     answer = login(executive).get("/api/gem/pdfs").json()
     assert [w["bid_number"][-7:] for w in answer["waiting"]] == ["8000003", "8000002", "8000001"]
     assert answer["waiting"][0]["url"] == address(8000003)
-    assert (answer["read"], answer["folder"]) == (1, False)
+    assert (answer["read"], answer["folder"], answer["fetching"]) == (1, False, False)
 
 
 @pytest.mark.parametrize(
@@ -82,6 +82,24 @@ def test_a_pdf_that_came_in_is_ticked_off(fetched, folder, on, db, run_jobs):  #
     assert on.get("/api/gem/pdfs/arrived", params=ask).json()["bids"] == [here.id]
     left = on.get("/api/gem/pdfs").json()
     assert [w["bid_id"] for w in left["waiting"]] == [other.id] and left["read"] == 1
+
+
+def test_it_says_whether_more_bids_are_coming(login, executive, company, db):
+    client = login(executive)
+    source = DataSource(company_id=company.id, kind="apify_gem", name="x", config={})
+    db.add(source)
+    for state, coming in (("running", True), ("finished", False)):
+        source.config = {
+            "fetch": {
+                "by": executive.id,
+                "words": ["chair"],
+                "of": 1,
+                "state": state,
+                "at": "2026-12-31T05:00:00Z",
+            }
+        }
+        db.commit()
+        assert client.get("/api/gem/pdfs").json()["fetching"] is coming
 
 
 def test_a_folder_that_cannot_be_opened_is_said_so(folder, on, db, monkeypatch, tmp_path):  # noqa: F811

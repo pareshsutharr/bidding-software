@@ -213,6 +213,7 @@ class PdfsOut(BaseModel):
     read: int  # open bids whose PDF was read
     waiting: list[PdfOut]  # open bids without their PDF, the most useful first
     folder: bool  # whether PDFs come in from the Downloads folder
+    fetching: bool  # "Fetch bids" is running, so more bids may come
 
 
 class ArrivedOut(BaseModel):
@@ -224,10 +225,13 @@ class ArrivedOut(BaseModel):
 @router.get("/gem/pdfs")
 def bid_pdfs_status(user: Worker, db: Db) -> PdfsOut:
     source = downloads.find_source(db, user.company_id)
+    # Looked at before the list, so that a fetch that ends in between leaves no bid out.
+    fetch = apify.read_config(apify.find_source(db, user.company_id)).fetch
     return PdfsOut(
         read=bid_pdfs.count_read(db, user.company_id),
         waiting=[PdfOut(**row) for row in bid_pdfs.waiting(db, user.company_id)],
         folder=source is not None and source.enabled,
+        fetching=fetch is not None and fetch.state == "running",
     )
 
 

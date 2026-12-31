@@ -10,6 +10,7 @@ export default defineConfig({
   reporter: "list",
   use: {
     ...devices["Desktop Chrome"],
+    launchOptions: { args: ["--host-resolver-rules=MAP *.gem.gov.in ~NOTFOUND"] }, // no test ever reaches GeM
     channel: (process.env.E2E_CHANNEL ?? "chrome") || undefined,
     baseURL: process.env.E2E_URL ?? "http://127.0.0.1:3000",
     timezoneId: "America/New_York", // the app must show IST whatever the computer's zone

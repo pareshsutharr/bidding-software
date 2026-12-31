@@ -9,27 +9,34 @@ function world(n: number, after: (bid: number, attempt: number) => number | null
   let shown: Shown = "ours";
   let answers = true;
   let problem: string | null = null;
+  let list = { waiting: pdfs(n), fetching: false };
   const opened: { bid: number; at: number }[] = [];
-  const run = new PdfRun(pdfs(n), {
+  const run: PdfRun = new PdfRun({
     look: () => shown,
+    page: "GeM showed a page.",
+    waiting: async () => {
+      if (!answers) throw new Error("no answer");
+      return { ...list, waiting: list.waiting.filter((p) => !here().includes(p.bid_id)) };
+    },
     time: () => now,
     open: (url) => opened.push({ bid: Number(url.split("/").pop()), at: now }),
     arrived: async (ids) => {
       if (!answers) throw new Error("no answer");
-      const here = opened.filter((o, i) => {
-        const wait = after(o.bid, opened.slice(0, i).filter((x) => x.bid === o.bid).length + 1);
-        return wait !== null && now - o.at >= wait * 1000;
-      });
-      return { taken: here.length, bids: ids.filter((id) => here.some((o) => o.bid === id)), problem };
+      return { taken: here().length, bids: ids.filter((id) => here().includes(id)), problem };
     },
   }, () => {});
+  const here = () => opened.filter((o, i) => {
+    const wait = after(o.bid, opened.slice(0, i).filter((x) => x.bid === o.bid).length + 1);
+    return wait !== null && now - o.at >= wait * 1000;
+  }).map((o) => o.bid);
   const seconds = async (count: number) => {
     for (let i = 0; i < count && run.state.state === "running"; i++) {
       now += 1000;
       await run.tick();
     }
   };
-  return { run, opened, seconds, set: (changes: { shown?: Shown; answers?: boolean; problem?: string }) => {
+  return { run, opened, seconds, set: (changes: { shown?: Shown; answers?: boolean; problem?: string; list?: typeof list }) => {
+    list = changes.list ?? list;
     shown = changes.shown ?? shown;
     answers = changes.answers ?? answers;
     problem = changes.problem ?? problem;
@@ -43,6 +50,27 @@ it("downloads one after the other, in the given order, until all are read", asyn
   expect(w.opened.map((o) => o.bid)).toEqual(pdfs(12).map((p) => p.bid_id));
   const gaps = w.opened.slice(1).map((o, i) => o.at - w.opened[i].at);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(5000); // never before the last one is in the app
+});
+
+it("takes up new bids while they are being fetched, the best first, and ends after the last one", async () => {
+  const w = world(0, () => 5);
+  const all = pdfs(9);
+  w.set({ list: { waiting: [], fetching: true } });
+  await w.seconds(200); // the first keyword brings nothing for a long time
+  expect(w.run.state).toMatchObject({ state: "running", of: 0 });
+  w.set({ list: { waiting: all.slice(0, 5), fetching: true } });
+  await w.seconds(22);
+  const first = w.opened.map((o) => o.bid);
+  w.set({ list: { waiting: [all[8], ...all.slice(0, 8)], fetching: true } }); // number 9 is the best of all
+  await w.seconds(16);
+  expect(w.opened.map((o) => o.bid)).toContain(9);
+  expect(w.opened.findIndex((o) => o.bid === 9)).toBeLessThan(first.length + 4);
+  await w.seconds(120);
+  expect(w.run.state).toMatchObject({ state: "running", came: 9, of: 9 });
+  w.set({ list: { waiting: all, fetching: false } });
+  await w.seconds(30);
+  expect(w.run.state).toMatchObject({ state: "finished", came: 9, of: 9 });
+  expect(new Set(w.opened.map((o) => o.bid)).size).toBe(w.opened.length); // none twice
 });
 
 it("gives a slow download time, so that the next one does not cut it off", async () => {
@@ -81,7 +109,7 @@ it("tries a missing one once more, and says when it still did not come", async (
 });
 
 it("stops at once when GeM shows a page, for example a check for robots, or the window is closed", async () => {
-  for (const [shown, message] of [["other", /^GeM showed a page/], ["closed", /^The small window was closed/]] as const) {
+  for (const [shown, message] of [["other", /^GeM showed a page\./], ["closed", /^The small window was closed/]] as const) {
     const w = world(50, () => 5);
     await w.seconds(20);
     const before = w.opened.length;

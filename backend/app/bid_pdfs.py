@@ -2,7 +2,7 @@
 
 "Fetch bids" brings what Apify read from the bid document. The specifications, the consignees and the
 buyer's added terms are only in the PDF. GeM gives it to a person's browser and not to programs like ours, so
-the button "Read all PDFs" lets the browser download them, and downloads.py takes them in. Nothing here
+"Fetch bids" and "Read all PDFs" let the browser download them, and downloads.py takes them in. Nothing here
 contacts GeM.
 """
 
