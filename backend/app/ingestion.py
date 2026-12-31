@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import jobs
+from app.ai_reader import queue_read
 from app.bids import FIELD_LABELS, BidRecord, apply_record, attach_document
 from app.config import get_settings
 from app.db import utcnow
@@ -18,7 +19,6 @@ from app.errors import AppError, Conflict
 from app.gem_pdf import scan_file
 from app.jobs import PermanentError
 from app.models import Bid, DataSource, DocumentRead, StoredFile, SyncRun, UploadItem, User
-from app.reading import queue_read
 from app.sources.base import BidSource
 from app.sources.manual import BidNumberNotFound, ManualListSource, ManualPdfSource
 from app.sources.mock import MockSource
@@ -174,16 +174,17 @@ def save_uploaded_pdf(db: Session, item: UploadItem, file: StoredFile, actor: Us
 
 
 def _start_reading(db: Session, bid: Bid, file: StoredFile, actor: User) -> dict[str, Any]:
-    """The person asked for this when uploading. A PDF that was read before is not paid for again."""
+    """The person asked for AI when uploading. A PDF that was read before is not paid for again."""
     known = select(DocumentRead.id).where(
         DocumentRead.bid_id == bid.id, DocumentRead.file_id == file.id, DocumentRead.status != "failed"
     )
-    if read_id := db.scalar(known.order_by(DocumentRead.id.desc()).limit(1)):
-        return {"read_id": read_id}
+    if db.scalar(known.limit(1)):
+        return {}
     try:
-        return {"read_id": queue_read(db, bid, file, actor).id}
+        queue_read(db, bid, file, actor)
     except Conflict as exc:  # the file is saved in any case, so say why it was not read
         return {"read_problem": exc.message}
+    return {}
 
 
 def sync_source(db: Session, payload: dict[str, Any], attempt: int, last: bool) -> None:

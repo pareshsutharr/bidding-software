@@ -14,6 +14,7 @@ from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, jobs
+from app.ai_reader import why_waiting
 from app.catalogue import (
     MAX_LINES,
     Listed,
@@ -37,6 +38,7 @@ from app.models import (
     BidRequirement,
     BidSourceDetails,
     Clarification,
+    DocumentRead,
     RateVersion,
     Submission,
     SubmissionPackage,
@@ -240,6 +242,7 @@ class _Facts:
     rate: RateVersion | None
     sent: Submission | None
     question: datetime | None
+    reading: Next | None  # AI has its PDF, or the PDF waits for AI
 
 
 def _latest[T: SubmissionPackage | RateVersion](db: Session, model: type[T], ids: list[int]) -> dict[int, T]:
@@ -259,6 +262,7 @@ def _facts(db: Session, bids: list[Bid]) -> dict[int, _Facts]:
         details[row.bid_id][row.source] = row.data
         if link := row.data.get("document_url"):
             links[row.bid_id] = link
+    reading = _reading(db, bids[0].company_id, [i for i in ids if PDF not in details[i]])
     packages, rates = _latest(db, SubmissionPackage, ids), _latest(db, RateVersion, ids)
     sent = {s.bid_id: s for s in db.scalars(select(Submission).where(Submission.bid_id.in_(ids)))}
     questions = {
@@ -280,9 +284,30 @@ def _facts(db: Session, bids: list[Bid]) -> dict[int, _Facts]:
             rate=rates.get(i),
             sent=sent.get(i),
             question=questions.get(i),
+            reading=reading.get(i),
         )
         for i in ids
     }
+
+
+def _reading(db: Session, company_id: int, unread: list[int]) -> dict[int, Next]:
+    """For the bids that nothing was read of yet: that a PDF of theirs is with AI, or why it has to wait."""
+    live = select(DocumentRead).where(
+        DocumentRead.bid_id.in_(unread), DocumentRead.status.in_(("queued", "running"))
+    )
+    reads = db.scalars(live).all() if unread else []
+    if not reads:
+        return {}
+    wait = why_waiting(db, company_id)
+    out = {}
+    for read in reads:
+        if read.status == "running":
+            title, detail = "AI is reading the bid PDF", "This usually takes about a minute."
+        else:
+            why = f"{wait.why} {wait.then}" if wait else read.error
+            title, detail = "The bid PDF waits for AI", why or "It starts by itself in a moment."
+        out[read.bid_id] = Next(title, detail, tab="documents", waiting="app")
+    return out
 
 
 def describe(db: Session, bids: list[Bid], user: User) -> dict[int, Flow]:
@@ -301,6 +326,8 @@ def _papers(bid: Bid, f: _Facts) -> tuple[str, Next | None]:
     """How far the papers are, and what a person has to do for them."""
     total, done = len(f.papers), sum(m.done for _, m in f.papers)
     if not f.read and not f.lines and (not total or done < total):
+        if f.reading:
+            return "The PDF is with AI", f.reading
         return "The bid PDF is needed", Next(
             "Add the bid PDF",
             "The app reads it and lists the papers and items the buyer wants.",
@@ -409,7 +436,7 @@ def _flow(bid: Bid, f: _Facts, allowed: frozenset[Permission]) -> Flow:
     papers_note, papers = _papers(bid, f)
     products_note, products = _products(bid, f)
     if status in CAN_BE_MISSED:
-        put("papers", "now" if papers else "done", papers_note)
+        put("papers", "done" if not papers else "wait" if papers.waiting else "now", papers_note)
     if status in (S.SHORTLISTED, S.GO_PENDING):
         put("check", "now" if status == S.SHORTLISTED or decides else "wait", "Not approved yet")
         put("price", "now" if products else "later", products_note)

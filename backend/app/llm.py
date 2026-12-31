@@ -27,7 +27,12 @@ class AiError(AppError):
 
 
 class AiBusy(AppError):
-    """A passing problem: worth trying again later."""
+    """Nothing is wrong with the document, so it waits and is tried again. With `minutes`, no other document
+    could be read now either, and all of them wait that long."""
+
+    def __init__(self, message: str, minutes: int | None = None):
+        super().__init__(message)
+        self.minutes = minutes
 
 
 @dataclass(frozen=True)
@@ -40,6 +45,8 @@ class Answer[T: BaseModel]:
 
 
 class LLMProvider(Protocol):
+    model: str
+
     def read_pdf[T: BaseModel](self, pdf: bytes, system: str, question: str, shape: type[T]) -> Answer[T]: ...
 
 
@@ -79,20 +86,24 @@ class AnthropicProvider:
             ) as stream:
                 message = stream.get_final_message()
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
-            raise AiError("Claude did not accept the API key. Check ANTHROPIC_API_KEY in .env.") from None
+            raise AiBusy(
+                "Claude did not accept the API key. An admin must check ANTHROPIC_API_KEY in .env.", 60
+            ) from None
         except anthropic.NotFoundError:
-            raise AiError(f"Claude does not know the model '{self.model}'. Check LLM_MODEL.") from None
+            raise AiBusy(f"Claude does not know the model '{self.model}'. Check LLM_MODEL.", 60) from None
         except anthropic.RateLimitError:
-            raise AiBusy("Claude is receiving too many requests from this account.") from None
+            raise AiBusy("Claude is receiving too many requests from this account.", 5) from None
         except anthropic.APIStatusError as exc:
             log.warning("Claude answered %s: %s", exc.status_code, exc.message)
             if exc.status_code >= 500:
                 raise AiBusy("Claude is not available right now.") from None
             if "credit balance" in str(exc.message):
-                raise AiError("The Claude account has no credit left. Add credit, then try again.") from None
+                raise AiBusy(
+                    "The Claude account has no credit left. An admin must add some in the Claude Console.", 60
+                ) from None
             raise AiError(f"Claude could not accept this document (error {exc.status_code}).") from None
         except anthropic.APIConnectionError:
-            raise AiBusy("Could not reach Claude. Check the internet connection.") from None
+            raise AiBusy("Could not reach Claude. Check the internet connection.", 5) from None
 
         if message.stop_reason != "end_turn":
             log.warning("Claude stopped early: %s", message.stop_reason)

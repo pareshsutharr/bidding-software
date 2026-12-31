@@ -14,13 +14,10 @@ from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.bids import not_hidden
-from app.config import get_settings
 from app.db import get_db, utcnow
-from app.llm import get_llm
-from app.models import AuditEvent, Bid, BidResult, DocumentRead, Submission, User
+from app.models import AuditEvent, Bid, BidResult, Submission, User
 from app.permissions import Permission
 from app.pricing import MIN_SAMPLES
-from app.reading import reads_today
 from app.results import DISQUALIFIED_REASONS, FINISHED, LOSS_REASONS, bidders_of, gap_percent, lowest
 from app.results import ours as our_place
 from app.routes.bids import VIEWS
@@ -352,34 +349,4 @@ def tenders_csv(
         out.getvalue().encode("utf-8-sig"),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="tenders.csv"'},
-    )
-
-
-class ReaderStatus(BaseModel):
-    ready: bool
-    is_mock: bool
-    model: str
-    today: int
-    limit: int
-    month_reads: int
-    month_cost_usd: Decimal  # estimated from the tokens used
-
-
-@router.get("/reader")
-def reader_status(admin: Admin, db: Db) -> ReaderStatus:
-    settings = get_settings()
-    month = utcnow().astimezone(IST).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    reads, cost = db.execute(
-        select(func.count(), func.coalesce(func.sum(DocumentRead.cost_usd), 0)).where(
-            DocumentRead.company_id == admin.company_id, DocumentRead.created_at >= month
-        )
-    ).one()
-    return ReaderStatus(
-        ready=get_llm() is not None,
-        is_mock=settings.llm_provider == "mock",
-        model=settings.llm_model,
-        today=reads_today(db, admin.company_id),
-        limit=settings.ai_reads_per_day,
-        month_reads=reads,
-        month_cost_usd=cost,
     )

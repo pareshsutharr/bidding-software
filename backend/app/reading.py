@@ -1,8 +1,8 @@
 """Reading a bid PDF. Every value must come with a page and a quote, and the quote is looked up in the PDF's
 own text. Only values that pass that check are filled in; the rest are shown for a person.
 
-app.gem_pdf reads GeM's own layout, free of charge. This file has the AI reader, which is used when a person
-asks for it, and what both share: checking and saving what was found."""
+app.gem_pdf reads GeM's own layout, free of charge. app.ai_reader sends a document to AI, when a person asks
+for it or in AI mode. This file has what both share: checking and saving what was found."""
 
 import io
 import logging
@@ -14,23 +14,19 @@ from typing import Any, Literal
 import pypdfium2 as pdfium
 from pydantic import BaseModel, Field, ValidationError
 from pypdf import PdfReader
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, jobs
-from app.bids import BID_NUMBER, BidFields, BidRecord, apply_record, canonical, lock_bid
+from app import audit
+from app.bids import BID_NUMBER, BidFields, BidRecord, apply_record, canonical
 from app.config import get_settings
-from app.db import utcnow
 from app.details import APIFY, FACTS, PDF, save_details
 from app.doctypes import DOC_TYPES, guess_type, paper_names
-from app.errors import AppError, Conflict
-from app.jobs import PermanentError
-from app.llm import AiBusy, AiError, get_llm
-from app.models import Bid, BidRequirement, BidSourceDetails, DocumentRead, StoredFile, User
+from app.llm import AiError
+from app.models import Bid, BidRequirement, BidSourceDetails, User
 from app.ocr import is_scan
 from app.pdfs import pdf_lock
 from app.sources.manual import IST
-from app.storage import get_storage
 
 log = logging.getLogger("reading")
 SCAN = "scan"  # read from GeM's own layout, not by AI
@@ -276,109 +272,12 @@ def find_links(data: bytes) -> list[dict[str, Any]]:
     return found
 
 
-def _links(data: bytes) -> list[dict[str, Any]]:
+def links_of(data: bytes) -> list[dict[str, Any]]:
     first = {k["url"]: k["page"] for k in reversed(find_links(data))}
     return [{"url": url, "page": page} for url, page in reversed(first.items())][:200]
 
 
-# --- the job ---------------------------------------------------------------------------------------
-
-
-def reads_today(db: Session, company_id: int) -> int:
-    midnight = utcnow().astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
-    query = select(func.count()).select_from(DocumentRead)
-    return (
-        db.scalar(query.where(DocumentRead.company_id == company_id, DocumentRead.created_at >= midnight))
-        or 0
-    )
-
-
-def queue_read(db: Session, bid: Bid, file: StoredFile, user: User) -> DocumentRead:
-    """Ask for a reading. The caller commits."""
-    if get_llm() is None:
-        raise Conflict("The AI reader is not set up. Add ANTHROPIC_API_KEY to the .env file and restart.")
-    db.execute(select(func.pg_advisory_xact_lock(727003, bid.company_id)))
-    live = select(DocumentRead.id).where(
-        DocumentRead.bid_id == bid.id,
-        DocumentRead.file_id == file.id,
-        DocumentRead.status.in_(("queued", "running")),
-    )
-    if db.scalar(live):
-        raise Conflict("This document is already being read.")
-    limit = get_settings().ai_reads_per_day
-    if reads_today(db, bid.company_id) >= limit:
-        raise Conflict(f"Today's limit of {limit} AI readings is used up. It starts again at midnight.")
-    read = DocumentRead(
-        company_id=bid.company_id, bid_id=bid.id, file_id=file.id, status="queued", created_by=user.id
-    )
-    db.add(read)
-    db.flush()
-    jobs.enqueue(db, "read_document", {"read_id": read.id}, dedupe_key=f"read:{read.id}")
-    return read
-
-
-def read_document(db: Session, payload: dict[str, Any], attempt: int, last: bool) -> None:
-    read = db.get(DocumentRead, payload["read_id"])
-    if read is None or read.status not in ("queued", "running"):
-        return
-    read.status, read.error = "running", None
-    db.commit()
-    read_id = read.id
-    try:
-        _read(db, read)
-    except AiBusy as exc:
-        _stop(db, read_id, "failed" if last else "queued", exc.message)
-        raise
-    except AppError as exc:
-        _stop(db, read_id, "failed", exc.message)
-        raise PermanentError(exc.message) from None
-    except Exception as exc:
-        # Not tried again by itself: the reading may already have been paid for.
-        log.exception("could not read document %s", read_id)
-        _stop(db, read_id, "failed", "Something went wrong while reading this document. Try again.")
-        raise PermanentError(type(exc).__name__) from None
-
-
-def _stop(db: Session, read_id: int, status: str, error: str) -> None:
-    db.rollback()
-    read = db.get_one(DocumentRead, read_id)
-    read.status = status
-    read.error = error if status == "failed" else f"{error} It will be tried again."
-    read.finished_at = utcnow() if status == "failed" else None
-    db.commit()
-
-
-def _read(db: Session, read: DocumentRead) -> None:
-    bid = db.get_one(Bid, read.bid_id)
-    data = get_storage().read(db.get_one(StoredFile, read.file_id).storage_key)
-    pages = Pages(data)
-    if (number := pages.bid_number()) and number != bid.bid_number:
-        raise AiError(f"This PDF is for {number}, not {bid.bid_number}.")
-
-    llm = get_llm()
-    if llm is None:
-        raise AiError("The AI reader is not set up. Add ANTHROPIC_API_KEY to the .env file and restart.")
-    answer = llm.read_pdf(data, SYSTEM, question(), Reading)
-    # Saved at once, so the cost is recorded even if something below fails.
-    read.model, read.pages, read.cost_usd = answer.model, len(pages), answer.cost_usd
-    read.input_tokens, read.output_tokens = answer.input_tokens, answer.output_tokens
-    read.result = answer.data.model_dump()
-    db.commit()
-
-    lock_bid(db, bid.company_id, bid.id)
-    apply_reading(
-        db,
-        bid,
-        file_id=read.file_id,
-        actor=db.get_one(User, read.created_by),
-        by=read.model or "AI",
-        found=answer.data,
-        pages=pages,
-        links=_links(data),
-    )
-    read.status, read.finished_at = "succeeded", utcnow()
-    jobs.enqueue(db, "rescore", {}, dedupe_key="rescore")
-    db.commit()
+# --- saving what was found --------------------------------------------------------------------------
 
 
 def no_emails(value: Any) -> Any:
@@ -395,7 +294,7 @@ def apply_reading(
     bid: Bid,
     *,
     file_id: int,
-    actor: User,
+    actor: User | None,
     by: str,
     found: Reading,
     pages: Pages,
@@ -475,7 +374,7 @@ def apply_reading(
     audit.record(
         db,
         company_id=bid.company_id,
-        actor_id=actor.id,
+        actor_id=actor.id if actor else None,
         action="bid.document_scanned" if by == SCAN else "bid.document_read",
         bid_id=bid.id,
         details={

@@ -8,7 +8,7 @@ from sqlalchemy import Select, and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
-from app import audit, file_texts, flow, jobs, scoring, workflow
+from app import ai_reader, audit, file_texts, flow, jobs, scoring, workflow
 from app.bid_files import GONE, removed_files
 from app.bids import FIELD_LABELS, MANUAL_EDIT, BidFields, BidRecord, apply_record, lock_bid, not_hidden
 from app.db import get_db, utcnow
@@ -338,6 +338,7 @@ def bulk(body: BulkIn, user: Worker, db: Db) -> BulkOut:
             done += 1
         except AppError as exc:
             skipped.append(f"{bid.bid_number}: {exc.message}")
+    ai_reader.plan(db)
     db.commit()
     return BulkOut(done=done, skipped=skipped)
 

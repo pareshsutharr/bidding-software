@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import select, update
 
-from app import bid_files, downloads
+from app import ai_reader, bid_files, downloads
 from app.config import get_settings
 from app.db import utcnow
 from app.models import (
@@ -154,8 +154,8 @@ def test_it_stays_until_ai_has_read_it(bring, client, db):
         assert bid_files.remove_read(db) == removed, status
 
 
-def test_it_stays_when_ai_could_not_start(bring, db, monkeypatch):
-    monkeypatch.setattr(get_settings(), "ai_reads_per_day", 0)
+def test_it_stays_when_ai_is_not_set_up(bring, db, monkeypatch):
+    monkeypatch.setattr(ai_reader, "get_llm", lambda: None)
     assert bring(read="yes")["reading_problem"]
     assert bid_files.remove_read(db) == 0
 

@@ -16,9 +16,10 @@ import { Label } from "@/components/ui/label";
 import { api, errorText } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatDateTime, formatNumber, formatStatus, initials } from "@/lib/format";
+import { AiMode, AiModeState } from "./ai-mode";
 import { Alerts } from "./alerts";
 import { Backups } from "./backups";
-import { LetterheadForm, Reader } from "./documents";
+import { LetterheadForm } from "./documents";
 import { GemSource } from "./gem";
 import type { PriceSheet, Run, Source, User } from "@/lib/types";
 
@@ -46,14 +47,14 @@ const PLACES: [string, Place[]][] = [
     { href: "/phone-code", title: "Phone code", text: "A second lock on your login", icon: Smartphone },
   ]],
   ["The app itself", [
-    { href: "?tab=reader", title: "AI reader", text: "What it reads, and what it costs", icon: Sparkles, admin: true },
+    { href: "?tab=reader", title: "AI mode", text: "AI reads documents by itself, and what it may cost", icon: Sparkles, admin: true, state: AiModeState },
     { href: "?tab=alerts", title: "Email", text: "Whether emails go out", icon: Mail, admin: true },
     { href: "?tab=backups", title: "Backups", text: "The last copy of your data", icon: DatabaseBackup, admin: true },
   ]],
 ];
 
 const PARTS: Record<string, [string, React.ComponentType]> = {
-  users: ["People", Users], letterhead: ["Letterhead", LetterheadForm], reader: ["AI reader", Reader],
+  users: ["People", Users], letterhead: ["Letterhead", LetterheadForm], reader: ["AI mode", AiMode],
   alerts: ["Email", Alerts], backups: ["Backups", Backups], sources: ["Fetching bids", Sources],
 };
 

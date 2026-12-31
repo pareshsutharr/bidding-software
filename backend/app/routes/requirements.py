@@ -18,10 +18,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
-from app import audit, file_texts, flow, jobs
+from app import ai_reader, audit, file_texts, flow, jobs
+from app.ai_reader import Wait, queue_read, reads_today
 from app.bid_files import GONE, removed_files
 from app.bids import MANUAL_EDIT, BidRecord, apply_record, attach_document, lock_bid, not_hidden
-from app.config import get_settings
 from app.db import get_db, utcnow
 from app.details import FACTS, OCR, PDF, correct_fact
 from app.doctypes import DOC_TYPES
@@ -36,13 +36,13 @@ from app.documents import (
 )
 from app.errors import AppError, Conflict, NotFound
 from app.gem_pdf import scan_file, scans
-from app.llm import get_llm
 from app.models import (
     Bid,
     BidDocument,
     BidLetter,
     BidRequirement,
     BidSourceDetails,
+    Company,
     CompanyDocument,
     DocumentRead,
     Letterhead,
@@ -54,7 +54,7 @@ from app.models import (
 from app.pdfs import PDF as PDF_TYPE
 from app.pdfs import inspect, letter
 from app.permissions import Permission
-from app.reading import convert, queue_read, reads_today
+from app.reading import convert
 from app.routes.catalogue import about_money
 from app.routes.documents import TypeKey, add_document, read_upload, uploaded
 from app.security import require
@@ -140,7 +140,9 @@ class ReadsOut(BaseModel):
     scans: dict[str, dict[str, Any]]  # what was read from GeM's own layout, by file id
     available: bool  # whether the AI reader is set up
     is_mock: bool
+    ai_mode: bool
     left_today: int
+    wait: Wait | None  # why no document is read at the moment, and how it goes on
 
 
 @router.get("/bids/{bid_id}/reads")
@@ -148,13 +150,15 @@ def list_reads(bid_id: int, user: Viewer, db: Db) -> ReadsOut:
     _bid(db, user, bid_id)
     rows = db.scalars(select(DocumentRead).where(DocumentRead.bid_id == bid_id).order_by(DocumentRead.id))
     latest = {r.file_id: r for r in rows}
-    settings = get_settings()
+    model, company = ai_reader.model_in_use(db), db.get_one(Company, user.company_id)
     return ReadsOut(
         items=[ReadOut.model_validate(r, from_attributes=True) for r in latest.values()],
         scans=scans(db, bid_id),
-        available=get_llm() is not None,
-        is_mock=settings.llm_provider == "mock",
-        left_today=max(0, settings.ai_reads_per_day - reads_today(db, user.company_id)),
+        available=model is not None,
+        is_mock=model == "mock",
+        ai_mode=company.ai_mode,
+        left_today=max(0, company.ai_reads_per_day - reads_today(db, company.id)),
+        wait=ai_reader.why_waiting(db, company.id),
     )
 
 
@@ -175,6 +179,7 @@ async def add_bid_pdf(bid_id: int, request: Request, user: Worker, db: Db) -> di
             raise Conflict("This file is already on this bid.")
         _log(db, user, bid_id, "bid.document_added", filename=filename)
         scanned = scan_file(db, bid, stored, user)
+        ai_reader.plan(db)
         jobs.enqueue(db, "rescore", {}, dedupe_key="rescore")
         db.commit()
         return {"file_id": stored.id, "scan": scanned}

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 export const STEPS: Record<StepKey, string> = { check: "Check", papers: "Papers", price: "Price", submit: "Submit", result: "Result" };
 const BARS: Record<Step["state"], string> = { done: "bg-green-600", now: "bg-primary", wait: "bg-amber-500", later: "bg-slate-200" };
 const SAID: Record<Step["state"], string> = { done: "done", now: "to do now", wait: "waiting", later: "later" };
-export const WAITING = { manager: "Waiting for a manager", buyer: "Waiting for the buyer", app: "The app is working on it" } as const;
+export const WAITING = { manager: "Waiting for a manager", buyer: "Waiting for the buyer", app: "Waiting for the app" } as const;
 
 /** The five steps of a bid, small enough for a row. */
 export function MiniSteps({ steps }: { steps: Step[] }) {

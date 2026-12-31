@@ -7,7 +7,7 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | Table | Holds |
 |---|---|
 | `login_failures` | Wrong logins by network address, kept for a day. Never the email or password typed. `wrong_code` marks those where the password was right |
-| `companies`, `users`, `user_sessions` | Accounts, roles and logins. Only a hash of each session token is stored. `users.phone_secret` is the encrypted key of the phone code, and `companies.phone_code_for` says who must use one |
+| `companies`, `users`, `user_sessions` | Accounts, roles and logins. Only a hash of each session token is stored. `users.phone_secret` is the encrypted key of the phone code, and `companies.phone_code_for` says who must use one. The `companies.ai_…` columns are AI mode: the switch, the two limits, and until when and why AI is paused |
 | `recovery_codes` | For logging in without the phone. Only hashes, each works once |
 | `backup_reports` | What `scripts/backup.sh` reported after each run. About the whole server, so without a company |
 | `bids` | The current state of each bid. Unique by company and bid number |
@@ -21,7 +21,8 @@ Each phase adds the tables it uses, so no table exists without working code behi
 | `bid_scores` | Latest score, each rule's result, and which keywords matched |
 | `bid_source_details` | Extra facts from each source, kept apart so they can be compared. One row per bid and source |
 | `company_documents`, `company_document_versions` | Our papers, their kind, expiry and who verified them, and every file version. `bid_id` is set for a paper used by one tender only |
-| `document_reads` | Each AI reading of a bid PDF: status, model, tokens, cost and the full answer |
+| `document_reads` | Each AI reading of a bid PDF: status, model, tokens, cost and the full answer. It is also the queue of the AI reader. `created_by` is empty when AI mode started it. `next_at` is when a waiting one is tried again, `started_at` when it went to Claude, which is what the limits count |
+| `worker_beats` | One row, written twice a minute by the worker: when it was last seen, and which AI model it can use. The pages can run on another computer, and this tells them whether documents are being read |
 | `bid_requirements`, `requirement_documents` | What a buyer asks for (from the bid PDF, or from the list that Fetch bids brings until the PDF is read), and which version of which paper a person confirmed for it |
 | `letterheads`, `bid_letters` | Company letterhead, and the letter text for each bid |
 | `submission_packages` | Each package version, its PDFs, and a fingerprint that shows when it is out of date |

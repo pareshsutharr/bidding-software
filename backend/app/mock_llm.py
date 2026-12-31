@@ -20,6 +20,8 @@ LABELS = {
 
 
 class MockProvider:
+    model = "mock"
+
     def read_pdf[T: BaseModel](self, pdf: bytes, system: str, question: str, shape: type[T]) -> Answer[T]:
         from app.doctypes import guess_type
         from app.reading import Pages
@@ -51,4 +53,4 @@ class MockProvider:
         data = shape.model_validate(
             {"facts": facts, "items": items, "required_documents": documents, "added_terms": terms}
         )
-        return Answer(data, "mock", 0, 0, None)
+        return Answer(data, self.model, 0, 0, None)

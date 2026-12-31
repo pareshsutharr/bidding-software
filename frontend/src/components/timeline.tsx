@@ -39,6 +39,7 @@ const LOOKS: [string, LucideIcon, Tone][] = [
   ["scoring.", Tags, "indigo"],
   ["tender_iq.", Download, "indigo"],
   ["gem.", Download, "indigo"],
+  ["ai_mode.", Sparkles, "indigo"],
   ["user.", KeyRound, "slate"],
 ];
 const BAD = ["FILTERED_OUT", "REJECTED", "MISSED", "LOST", "DISQUALIFIED", "CANCELLED"];

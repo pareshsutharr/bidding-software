@@ -117,7 +117,7 @@ const Links = ({ links }: { links: FoundLink[] }) => (
 );
 
 /** What the buyer wants. First what decides whether we can bid, then the rest behind one press. */
-export function Details({ id }: { id: string }) {
+export function Details({ id, hasPdf }: { id: string; hasPdf: boolean }) {
   const details = useQuery({
     queryKey: ["source-details", id],
     queryFn: () => api<SourceDetails>(`/bids/${id}/source-details`),
@@ -131,7 +131,7 @@ export function Details({ id }: { id: string }) {
 
   return (
     <div id="part-details" className="scroll-mt-20 space-y-5">
-      {!d.document_read_at && <Notice>The bid PDF has not been read yet. Add it below, and the app fills in what the buyer asks for.</Notice>}
+      {!d.document_read_at && <Notice>The bid PDF has not been read yet. {hasPdf ? "Bid PDF below says why." : "Add it below, and the app fills in what the buyer asks for."}</Notice>}
       <Section title="Can we bid?" label="Eligibility" description={d.document_read_at ? `What the buyer asks of a bidder. Read ${formatDateTime(d.document_read_at)}` : undefined}><Facts data={d} section="eligibility" bidId={id} /></Section>
       <Section title="Money terms"><Facts data={d} section="money" bidId={id} /></Section>
 

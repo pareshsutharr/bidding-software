@@ -217,4 +217,6 @@ Optional. The pages and the API then run on Vercel. The database is at Supabase,
 
 3. Push to GitHub. Vercel builds and publishes the site. Without these settings the API refuses to start.
 
+The Claude key is needed only where the worker runs, for the worker does the reading. When its computer is off, the site says so, and what waits goes on when it is back.
+
 Vercel takes at most 4.5 MB in one upload. Add larger files on the computer that runs the app.

@@ -11,12 +11,12 @@ import { scanSummary } from "@/components/upload-files";
 import { Button } from "@/components/ui/button";
 import { api, errorText, upload } from "@/lib/api";
 import { formatDateTime, formatDollars, formatSize } from "@/lib/format";
-import type { BidDetail, Read, Reads, ScannedFile, ScanResult } from "@/lib/types";
+import type { BidDetail, Read, Reads, ScannedFile, ScanResult, Wait } from "@/lib/types";
 
 const busy = (r: Read) => r.status === "queued" || r.status === "running";
 
 const useReads = (id: string) =>
-  useQuery({ queryKey: ["reads", id], queryFn: () => api<Reads>(`/bids/${id}/reads`), refetchInterval: (q) => (q.state.data?.items.some(busy) ? 2000 : false) });
+  useQuery({ queryKey: ["reads", id], queryFn: () => api<Reads>(`/bids/${id}/reads`), refetchInterval: (q) => (!q.state.data?.items.some(busy) ? false : q.state.data.wait && !q.state.data.items.some((r) => r.status === "running") ? 30_000 : 2000) });
 
 /** The files of this bid with pages that are a scan. */
 export const useScanned = (id: string) =>
@@ -35,9 +35,13 @@ export function useFinishedReads(id: string) {
   }, [client, waiting]);
 }
 
-function ReadStatus({ read }: { read: Read }) {
-  if (read.status === "failed") return <p role="alert" className="text-red-800">Not read: {read.error}</p>;
-  if (busy(read)) return <p role="status" className="text-sky-900">{read.error ?? (read.status === "queued" ? "Waiting to be read…" : "Claude is reading this PDF. This usually takes under a minute; a long one takes longer.")}</p>;
+function ReadStatus({ read, wait }: { read: Read; wait: Wait | null }) {
+  if (read.status === "failed") return <p role="alert" className="text-red-800">Not read by AI: {read.error}</p>;
+  if (read.status === "running") return <p role="status" className="text-sky-900">Claude is reading this PDF. This usually takes under a minute; a long one takes longer.</p>;
+  if (read.status === "queued") {
+    const why = wait ? `${wait.why} ${wait.then}` : read.error;
+    return <p role="status" className={why ? "text-amber-800" : "text-sky-900"}>Waiting for AI. {why ?? "It starts by itself in a moment."}</p>;
+  }
   return (
     <p className="text-green-800">
       Read by AI {formatDateTime(read.finished_at)} · {read.pages} {read.pages === 1 ? "page" : "pages"}{read.cost_usd !== null && ` · cost ${formatDollars(read.cost_usd)}`}. What was found is on this page and under Papers.
@@ -46,7 +50,8 @@ function ReadStatus({ read }: { read: Read }) {
 }
 
 /** What OCR read from the scanned pages of one file. */
-function ScannedPages({ file: f, onOpen }: { file: ScannedFile; onOpen: (page: number) => void }) {
+function ScannedPages({ file: f, wait, onOpen }: { file: ScannedFile; wait: Wait | null; onOpen: (page: number) => void }) {
+  if (f.waiting && wait?.cause === "computer") return <p role="status" className="text-amber-800">The scanned pages wait for OCR. {wait.why} {wait.then}</p>;
   if (f.waiting) return <p role="status" className="text-sky-900">Reading the scanned pages by OCR. This takes a few seconds for each page.</p>;
   if (f.problem) return <p className="text-amber-800">{f.problem}</p>;
   return (
@@ -96,7 +101,7 @@ export function BidPdfs({ bid }: { bid: BidDetail }) {
   });
   if (reads.isPending) return <Loading rows={3} />;
   if (reads.isError) return <ErrorState error={reads.error} retry={reads.refetch} />;
-  const { items, scans, available, is_mock, left_today } = reads.data;
+  const { items, scans, available, is_mock, ai_mode, left_today, wait } = reads.data;
   return (
     <Section id="part-pdf" title="Bid PDF" count={bid.documents.length}>
       {can && (
@@ -106,7 +111,8 @@ export function BidPdfs({ bid }: { bid: BidDetail }) {
             A bid PDF from GeM is read in full as soon as you add it, at no cost. Scanned pages are read by OCR on our own computer, and you check them.{" "}
             {!available ? "The AI reader, for special conditions, is not set up."
               : is_mock ? "Test reader: it only understands invented test PDFs and costs nothing."
-              : `"Read with AI" is for the buyer's separate files, special conditions and scans that OCR cannot read. It sends that PDF to Claude (Anthropic) and costs about $0.10 for a short bid, more for a long one. ${left_today} readings left today.`}
+              : ai_mode ? "AI mode is on: when you accept a bid, AI also reads its PDFs by itself, for special conditions and papers that are easy to miss."
+              : `"Read with AI" is for the buyer's separate files, special conditions and scans that OCR cannot read. It sends that PDF to Claude (Anthropic) and costs about $0.20 for a short bid, more for a long one. ${left_today} readings left today.`}
           </p>
         </div>
       )}
@@ -128,12 +134,12 @@ export function BidPdfs({ bid }: { bid: BidDetail }) {
                     </span>
                   </span>
                   {!d.removed_at && <Button size="sm" variant="outline" disabled={open.isPending} onClick={() => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link` })}>Open</Button>}
-                  {can && available && !d.removed_at && <Button size="sm" variant={last || scan ? "outline" : "default"} disabled={read.isPending || (!!last && busy(last)) || left_today === 0} onClick={() => read.mutate(d.file_id)}>{last?.status === "succeeded" ? "Read again" : "Read with AI"}</Button>}
+                  {can && available && !d.removed_at && <Button size="sm" variant={last || scan ? "outline" : "default"} disabled={read.isPending || (!!last && busy(last))} onClick={() => read.mutate(d.file_id)}>{last?.status === "succeeded" ? "Read again" : "Read with AI"}</Button>}
                 </div>
                 {scan && <p className="text-green-800">Read in full {formatDateTime(scan.at)} · {scanSummary(scan)}.</p>}
                 {scan?.warnings.map((w) => <p key={w} className="text-amber-800">{w}</p>)}
-                {pictures && <ScannedPages file={pictures} onOpen={(page) => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link`, page })} />}
-                {last && <ReadStatus read={last} />}
+                {pictures && <ScannedPages file={pictures} wait={wait} onOpen={(page) => open.mutate({ path: `/bids/${id}/documents/${d.file_id}/link`, page })} />}
+                {last && <ReadStatus read={last} wait={wait} />}
                 {d.removed_at && <p className="text-xs text-muted-foreground">The app removed this PDF after reading it, and kept everything it read. To open it here or read it with AI, add the PDF again. Then it stays.</p>}
               </li>
             );

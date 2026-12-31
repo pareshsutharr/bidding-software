@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { PdfProgress, stopPdfs, useBringPdfs } from "@/components/bid-pdfs";
 import { ErrorState, Loading } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { ComputerOff } from "@/components/waiting";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import { formatDateTime, formatDollars, formatNumber } from "@/lib/format";
@@ -66,6 +67,7 @@ export function FetchBids() {
       <Dialog open={open} onOpenChange={change}>
         <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader><DialogTitle>Fetch bids from GeM</DialogTitle></DialogHeader>
+          <ComputerOff />
           {status.isPending ? <Loading rows={3} />
             : status.isError ? <ErrorState error={status.error} retry={status.refetch} />
             : running ? <Running fetch={status.data.fetch!} stopping={stop.isPending || stop.isSuccess} onStop={() => { stopPdfs(); stop.mutate(); }} onClose={() => change(false)} />

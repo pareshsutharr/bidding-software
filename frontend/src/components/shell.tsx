@@ -12,14 +12,15 @@ import { useCan, useMe } from "@/components/me";
 import { GroupPages, GROUPS, Navigation, PhoneBar } from "@/components/nav";
 import { PhoneCode } from "@/components/phone-code";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useIntake } from "@/components/waiting";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, errorText } from "@/lib/api";
-import { formatDateTime, initials, timeAgo } from "@/lib/format";
-import type { BackupStatus, Intake as IntakeState } from "@/lib/types";
+import { formatDateTime, formatNumber, initials, timeAgo } from "@/lib/format";
+import type { BackupStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function Brand() {
@@ -33,18 +34,20 @@ function Brand() {
   );
 }
 
-const DOTS = { good: "bg-green-600", off: "bg-slate-300" };
+const DOTS = { good: "bg-green-600", off: "bg-slate-300", waits: "bg-amber-500" };
 
-/** How fresh the list of bids is. */
+/** How fresh the list of bids is, and whether AI mode is on. */
 function Intake() {
   const now = useMinute() * 60_000;
-  const query = useQuery({ queryKey: ["intake"], queryFn: () => api<IntakeState>("/intake"), refetchInterval: 60_000 });
-  if (!query.data) return null;
-  const { last_added, last_pdf } = query.data;
+  const { data } = useIntake();
+  if (!data) return null;
+  const { last_added, last_pdf, ai_mode, waiting, wait } = data;
   const lines: [keyof typeof DOTS, string][] = [
     last_added ? ["good", `Last added ${timeAgo(last_added, now)}`] : ["off", "No bids yet"],
     last_pdf ? ["good", `Last PDF from GeM ${timeAgo(last_pdf, now)}`] : ["off", "No PDFs from GeM yet"],
   ];
+  if (wait && waiting > 0) lines.push(["waits", `${formatNumber(waiting)} waiting to be read`]);
+  else if (ai_mode) lines.push(["good", "AI mode is on"]);
   return (
     <div className="shrink-0 border-t p-3">
       <div className="space-y-1 rounded-lg border bg-background px-3 py-2.5 text-xs">

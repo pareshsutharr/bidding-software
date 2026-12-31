@@ -4,47 +4,50 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Empty, ErrorState, Loading, PageHeader, Section, Toggle } from "@/components/common";
-import { isBusy, UploadBox, UploadRow } from "@/components/upload-files";
+import { nextLook, UploadBox, UploadRow } from "@/components/upload-files";
+import { useIntake, WaitingDocuments } from "@/components/waiting";
 import { api, errorText } from "@/lib/api";
-import { formatNumber } from "@/lib/format";
-import type { GemDownloads, Intake, Upload } from "@/lib/types";
+import type { GemDownloads, Upload, Wait } from "@/lib/types";
 
 export default function UploadsPage() {
   const [read, setRead] = useState(false);
-  const left = useQuery({ queryKey: ["intake"], queryFn: () => api<Intake>("/intake") }).data?.readings_left;
-  const canRead = left === undefined || (left !== null && left > 0);
+  const intake = useIntake().data;
+  const left = intake?.readings_left;
+  const canRead = !!intake && left !== null && !intake.ai_mode;
   const uploads = useQuery({
     queryKey: ["uploads"],
-    queryFn: () => api<{ items: Upload[]; total: number }>("/uploads"),
-    refetchInterval: (q) => (q.state.data?.items.some(isBusy) ? 1500 : 10_000),
+    queryFn: () => api<{ items: Upload[]; total: number; wait: Wait | null }>("/uploads"),
+    refetchInterval: (q) => nextLook(q.state.data?.items ?? [], q.state.data?.wait ?? null),
   });
   return (
     <>
       <PageHeader title="Upload files" description="Bid PDFs from GeM, or a list of bids in CSV or Excel." />
+      <WaitingDocuments />
       <div className="mb-5 space-y-3">
         <UploadBox title="Drop bid PDFs here, or one CSV or Excel list of bids." accept=".pdf,.csv,.xlsx" label="Choose bid files" read={read && canRead}>
           <p className="max-w-2xl text-xs text-balance text-muted-foreground">
             A PDF is filed under the bid number found in it, and the app reads all of it. Scanned pages are read by OCR, and you check them. For lists, start from the <a className="font-medium text-primary hover:underline" href="/api/uploads/template.csv">CSV template</a>. Dates are day first, in IST.
           </p>
         </UploadBox>
+        {intake?.ai_mode ? <p><strong className="font-semibold">AI mode is on.</strong> Whatever the app cannot read itself, AI reads without being asked.</p> : (
         <label className="flex items-start gap-2.5">
           <input type="checkbox" className="mt-0.5" checked={read && canRead} disabled={!canRead} onChange={(e) => setRead(e.target.checked)} />
           <span>
             Also read each PDF with AI
             <span className="block text-xs text-muted-foreground">
               {left === null ? "The AI reader is not set up. You do not need it for a normal bid PDF."
-                : left === 0 ? "Today's AI readings are used up. You do not need them for a normal bid PDF."
-                : <>Only needed to look for special conditions in the terms, or for a scan that OCR cannot read. A short bid costs about $0.10.{left !== undefined && ` ${formatNumber(left)} left today.`}</>}
+                : "Only needed to look for special conditions in the terms, or for a scan that OCR cannot read. A short bid costs about $0.20."}
             </span>
           </span>
         </label>
+        )}
         <DownloadsFolder />
       </div>
       {uploads.isPending ? <Loading /> : uploads.isError ? <ErrorState error={uploads.error} retry={uploads.refetch} /> : uploads.data.items.length === 0 ? (
         <Empty>Nothing has been uploaded yet.</Empty>
       ) : (
         <Section title="Recent uploads" count={uploads.data.total}>
-          <ul className="divide-y" aria-label="Recent uploads">{uploads.data.items.map((item) => <UploadRow key={item.id} item={item} />)}</ul>
+          <ul className="divide-y" aria-label="Recent uploads">{uploads.data.items.map((item) => <UploadRow key={item.id} item={item} wait={uploads.data.wait} />)}</ul>
         </Section>
       )}
     </>

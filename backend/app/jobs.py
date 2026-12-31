@@ -8,11 +8,12 @@ another worker picks the job up. Handlers must therefore be safe to run twice.
 import logging
 import random
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select, text, update
+from sqlalchemy import Update, and_, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -77,13 +78,24 @@ def claim(db: Session) -> Job | None:
     return job
 
 
-def _keep_lease(job_id: int, stop: threading.Event) -> None:
-    while not stop.wait(HEARTBEAT_SECONDS):
-        try:
-            with SessionLocal.begin() as db:
-                db.execute(update(Job).where(Job.id == job_id).values(lease_until=utcnow() + LEASE))
-        except Exception:
-            log.exception("could not extend lease for job %s", job_id)
+@contextmanager
+def keep_lease(extend: Callable[[datetime], Update]) -> Iterator[None]:
+    """While the work inside goes on, move its lease forward, so that no other worker takes it over."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS):
+            try:
+                with SessionLocal.begin() as db:
+                    db.execute(extend(utcnow() + LEASE))
+            except Exception:
+                log.exception("could not extend a lease")
+
+    threading.Thread(target=beat, daemon=True).start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 def run_next(handlers: dict[str, Handler], session_factory: Callable[[], Session] = SessionLocal) -> bool:
@@ -96,14 +108,13 @@ def run_next(handlers: dict[str, Handler], session_factory: Callable[[], Session
         attempt, max_attempts = job.attempts, job.max_attempts
 
     last = attempt >= max_attempts
-    stop = threading.Event()
-    threading.Thread(target=_keep_lease, args=(job_id, stop), daemon=True).start()
+    lease = update(Job).where(Job.id == job_id)
     values: dict[str, Any] = {"status": "succeeded", "last_error": None}
     try:
         if attempt > max_attempts:
             raise PermanentError("The worker stopped repeatedly while running this job.")
         # The handler has its own session, which it may commit, roll back or clear as it needs.
-        with session_factory() as db:
+        with keep_lease(lambda until: lease.values(lease_until=until)), session_factory() as db:
             handlers[kind](db, payload, attempt, last)
     except Exception as exc:
         log.warning("job %s (%s) attempt %s failed: %s", job_id, kind, attempt, type(exc).__name__)
@@ -112,8 +123,6 @@ def run_next(handlers: dict[str, Handler], session_factory: Callable[[], Session
             values["status"] = "failed"
         else:
             values |= {"status": "queued", "run_at": utcnow() + backoff(attempt)}
-    finally:
-        stop.set()
     if values["status"] != "queued":
         values["finished_at"] = utcnow()
     with session_factory() as db:

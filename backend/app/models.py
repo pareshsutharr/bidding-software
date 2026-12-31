@@ -61,6 +61,12 @@ class Company(Base):
     name: Mapped[str] = mapped_column(String(200))
     # Who must use a phone code at login: nobody, deciders (managers and admins) or everyone
     phone_code_for: Mapped[str] = mapped_column(String(20), server_default="nobody", default="nobody")
+    # AI mode (ai_reader.py): whether AI reads documents by itself, how much, and why it has to wait now
+    ai_mode: Mapped[bool] = mapped_column(server_default=text("false"), default=False)
+    ai_reads_per_day: Mapped[int] = mapped_column(server_default="50", default=50)
+    ai_usd_per_month: Mapped[Decimal] = mapped_column(Numeric(8, 2), server_default="20", default=Decimal(20))
+    ai_paused_until: Mapped[datetime | None]
+    ai_pause_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = created()
     __table_args__ = (
         CheckConstraint("phone_code_for IN ('nobody', 'deciders', 'everyone')", name="phone_code_for"),
@@ -471,6 +477,16 @@ class Job(Base):
     )
 
 
+class WorkerBeat(Base):
+    """One row, written about twice a minute by the worker. The pages of the app can run on another computer
+    than the worker, and only this tells them whether documents are being read."""
+
+    __tablename__ = "worker_beats"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seen_at: Mapped[datetime]
+    reader: Mapped[str | None] = mapped_column(String(80))  # the AI model it can use; null = it has no key
+
+
 class CompanyDocument(Base):
     """A certificate or other paper we can give a buyer. With bid_id it is for that tender only."""
 
@@ -515,7 +531,8 @@ class CompanyDocumentVersion(Base):
 
 
 class DocumentRead(Base):
-    """One reading of a bid PDF by the AI reader, with what it found and what it used."""
+    """One reading of a bid PDF by the AI reader, with what it found and what it used. The table is also the
+    queue of ai_reader.py."""
 
     __tablename__ = "document_reads"
     id: Mapped[int] = pk()
@@ -524,13 +541,17 @@ class DocumentRead(Base):
     file_id: Mapped[int] = mapped_column(ForeignKey("stored_files.id"))
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|running|succeeded|failed
     error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(server_default="0", default=0)
+    # No worker takes it before this: it is being read, or there is a pause before the next try.
+    next_at: Mapped[datetime | None]
+    started_at: Mapped[datetime | None]  # when it went to the AI, which is what the daily limit counts
     model: Mapped[str | None] = mapped_column(String(80))
     pages: Mapped[int | None]
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))  # our estimate, from the token counts
     result: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"), default=dict)
-    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # null = AI mode, by itself
     created_at: Mapped[datetime] = created()
     finished_at: Mapped[datetime | None]
     __table_args__ = (

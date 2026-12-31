@@ -21,6 +21,7 @@ from app.routes import (
     intake,
     price_sheets,
     pricing,
+    reader,
     reports,
     requirements,
     settings,
@@ -66,6 +67,7 @@ for module in (
     documents,
     gem,
     intake,
+    reader,
     reports,
     settings,
 ):

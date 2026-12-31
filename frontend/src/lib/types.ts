@@ -98,7 +98,7 @@ export type Upload = {
     errors?: string[];
     scan?: ScanResult;
   };
-  reading: "queued" | "running" | "succeeded" | "failed" | null; // null when AI was not asked to read it on arrival
+  reading: "queued" | "running" | "succeeded" | "failed" | null; // null when AI does not read it
   reading_problem: string | null;
   ocr: "waiting" | "done" | "failed" | null; // only for a PDF whose pages are a scan
   ocr_number: string | null; // the bid number that OCR saw, to be checked
@@ -186,7 +186,12 @@ export type Intake = {
   last_added: string | null;
   last_pdf: string | null; // the newest bid PDF brought from GeM
   readings_left: number | null; // null when the AI reader is not set up
+  ai_mode: boolean;
+  waiting: number; // documents that wait for this reason
+  wait: Wait | null;
 };
+/** Why no document is read at the moment, and how it goes on by itself. */
+export type Wait = { cause: "computer" | "key" | "month" | "day" | "claude"; why: string; then: string };
 
 export type FactKind = "money" | "number" | "percent" | "text" | "yes_no" | "date";
 export type FactValue = { source: string; value: string | boolean; page: number | null; quote: string | null; checked: boolean | null; file_id: number | null };
@@ -313,7 +318,7 @@ export type Read = {
   created_at: string;
   finished_at: string | null;
 };
-export type Reads = { items: Read[]; scans: Record<string, Scan>; available: boolean; is_mock: boolean; left_today: number };
+export type Reads = { items: Read[]; scans: Record<string, Scan>; available: boolean; is_mock: boolean; ai_mode: boolean; left_today: number; wait: Wait | null };
 
 /** The words of the scanned pages of one file, read by OCR. */
 export type ScannedFile = { file_id: number; filename: string; waiting: boolean; problem: string | null; pages: { page: number; text: string; clear: boolean }[]; specs: (Spec & { page: number })[] };
@@ -339,7 +344,20 @@ export type Report = Record<"added" | "accepted" | "turned_down" | "approved" | 
   reasons: { reason: string; tenders: number }[];
   people: { name: string; open: number; due_soon: number; waiting: number; submitted: number; won: number }[];
 };
-export type ReaderStatus = { ready: boolean; is_mock: boolean; model: string; today: number; limit: number; month_reads: number; month_cost_usd: string };
+export type AiMode = {
+  on: boolean;
+  per_day: number;
+  usd_per_month: string;
+  ready: boolean;
+  is_mock: boolean;
+  model: string | null;
+  today: number;
+  month: number;
+  month_usd: string;
+  would_read: number; // documents it would start with if it was turned on now
+  wait: Wait | null;
+  documents: { id: number; bid_id: number; bid_number: string; filename: string; status: "queued" | "running" | "failed"; why: string | null; asked_at: string }[];
+};
 
 export type Spec = { name: string; value: string };
 export type CatalogueItem = {

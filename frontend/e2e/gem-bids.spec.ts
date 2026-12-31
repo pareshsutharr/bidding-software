@@ -160,7 +160,7 @@ test("one button fetches the bids of every active keyword", async ({ page }) => 
     await expect(page.getByText("Bids are being fetched from GeM.", { exact: false }).or(page.getByRole("button", { name: /^Accept / }).first())).toBeVisible();
     await expect(page.getByRole("link", { name: `Sofa ${id} model 1`, exact: true })).toBeVisible({ timeout: 45_000 });
     await expect(page.getByRole("link", { name: `Towel ${id} model 3`, exact: true })).toBeVisible({ timeout: 45_000 });
-    await page.getByRole("button", { name: "Fetch bids" }).click();
+    await page.getByRole("button", { name: "Fetch bids" }).click({ timeout: 45_000 }); // it says "Fetching bids…" until the end
     await expect(dialog.getByText(/^Finished, /)).toBeVisible({ timeout: 45_000 });
     await expect(dialog.getByText(/^6 new bids, 0 already here\./)).toBeVisible();
     await dialog.getByRole("button", { name: "Start fetching" }).click();

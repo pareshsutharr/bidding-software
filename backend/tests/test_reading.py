@@ -7,8 +7,7 @@ import anthropic
 import httpx2
 import pytest
 
-from app import reading
-from app.config import get_settings
+from app import ai_reader
 from app.details import proven
 from app.llm import AiBusy, AiError, Answer, AnthropicProvider
 from app.models import Bid, BidRequirement, BidSourceDetails, DocumentRead
@@ -152,6 +151,8 @@ def test_pdf_never_overwrites_what_the_bid_says(client, start, make_bid):
 
 def test_a_value_the_quote_does_not_prove_is_shown_but_not_used(client, start, make_bid, db, monkeypatch):
     class Wrong:
+        model = "mock"
+
         def read_pdf(self, pdf, system, question, shape):
             fact = {"key": "emd_amount", "value": "99999", "page": 1, "quote": "EMD amount: 18,960"}
             made_up = {"key": "quantity", "value": "7", "page": 1, "quote": "Quantity is 7"}
@@ -159,7 +160,7 @@ def test_a_value_the_quote_does_not_prove_is_shown_but_not_used(client, start, m
             data = dict(facts=[fact, made_up, term], items=[], required_documents=[], added_terms=[])
             return Answer(shape.model_validate(data), "mock", 1, 1, None)
 
-    monkeypatch.setattr(reading, "get_llm", Wrong)
+    monkeypatch.setattr(ai_reader, "get_llm", Wrong)
     bid = make_bid("SHORTLISTED")
     start(bid, PAGE)
     body = client.get(f"/api/bids/{bid.id}").json()
@@ -213,23 +214,17 @@ def test_pdf_of_another_bid_is_refused_before_paying(client, start, make_bid):
     assert item["status"] == "failed" and "GEM/2026/B/9999999" in item["error"] and item["model"] is None
 
 
-def test_double_click_and_daily_limit(client, start, make_bid, monkeypatch):
+def test_a_double_click_reads_once(client, start, make_bid, db):
     bid = make_bid("SHORTLISTED")
     file_id = start(bid, PAGE, run=False)
-    url = f"/api/bids/{bid.id}/documents/{file_id}/read"
-    assert client.post(url).status_code == 409
-    monkeypatch.setattr(get_settings(), "ai_reads_per_day", 1)
-    other = make_bid()
-    assert client.post(f"/api/bids/{other.id}/documents/{file_id}/read").status_code == 404
-    pdf = [("files", ("b.pdf", make_pdf("Another document")))]
-    second = client.post(f"/api/bids/{other.id}/documents", files=pdf).json()["file_id"]
-    limited = client.post(f"/api/bids/{other.id}/documents/{second}/read")
-    assert limited.status_code == 409 and "limit of 1" in limited.json()["detail"]
-    assert reads(client, bid)["left_today"] == 0
+    again = client.post(f"/api/bids/{bid.id}/documents/{file_id}/read")
+    assert again.status_code == 409 and "already" in again.json()["detail"]
+    assert client.post(f"/api/bids/{make_bid().id}/documents/{file_id}/read").status_code == 404
+    assert db.query(DocumentRead).count() == 1
 
 
 def test_without_a_key_it_says_so(client, make_bid, monkeypatch):
-    monkeypatch.setattr(reading, "get_llm", lambda: None)
+    monkeypatch.setattr(ai_reader, "get_llm", lambda: None)
     bid = make_bid()
     pdf = make_pdf("x")
     file_id = client.post(f"/api/bids/{bid.id}/documents", files=[("files", ("a.pdf", pdf))]).json()[
@@ -241,16 +236,18 @@ def test_without_a_key_it_says_so(client, make_bid, monkeypatch):
 
 @pytest.mark.parametrize(
     ("error", "status", "text"),
-    [(AiBusy("Claude is down."), "queued", "tried again"), (AiError("No credit."), "failed", "No credit.")],
+    [(AiBusy("Claude is down."), "queued", "tried again"), (AiError("Too long."), "failed", "Too long.")],
 )  # fmt: skip
 def test_failures_are_shown_and_never_look_finished(
     client, start, make_bid, monkeypatch, db, error, status, text
 ):
     class Broken:
+        model = "claude-opus-5-6"
+
         def read_pdf(self, *_):
             raise error
 
-    monkeypatch.setattr(reading, "get_llm", Broken)
+    monkeypatch.setattr(ai_reader, "get_llm", Broken)
     bid = make_bid("SHORTLISTED")
     start(bid, PAGE)
     item = reads(client, bid)["items"][0]
@@ -273,16 +270,18 @@ def provider(answer: httpx2.Response) -> AnthropicProvider:
 @pytest.mark.parametrize(
     ("code", "message", "expected", "text"),
     [
-        (401, "bad key", AiError, "API key"), (429, "slow down", AiBusy, "too many"),
+        (401, "bad key", AiBusy, "API key"), (429, "slow down", AiBusy, "too many"),
         (529, "overloaded", AiBusy, "not available"),
-        (400, "Your credit balance is low", AiError, "credit"),
-        (400, "bad pdf", AiError, "error 400"), (404, "no model", AiError, "LLM_MODEL"),
+        (400, "Your credit balance is low", AiBusy, "credit"),
+        (400, "bad pdf", AiError, "error 400"), (404, "no model", AiBusy, "LLM_MODEL"),
     ],
 )  # fmt: skip
 def test_api_errors_become_plain_messages(code, message, expected, text):
     body = {"type": "error", "error": {"type": "x", "message": message}}
-    with pytest.raises(expected, match=text):
+    with pytest.raises(expected, match=text) as caught:
         provider(httpx2.Response(code, json=body)).read_pdf(b"%PDF", "s", "q", Reading)
+    if expected is AiBusy:  # only when Claude itself has a problem may the next document go ahead
+        assert (caught.value.minutes is None) == (code == 529)
 
 
 def test_one_reading_is_recorded_with_its_requester(client, start, make_bid, db, executive):
@@ -308,7 +307,10 @@ def uploads(client):
 
 def test_a_pdf_from_gem_becomes_a_full_tender_at_once(client, run_jobs, db):
     number = "GEM/2026/B/7654321"
-    assert client.get("/api/intake").json() == {"last_added": None, "last_pdf": None, "readings_left": 50}
+    assert client.get("/api/intake").json() == {
+        "last_added": None, "last_pdf": None, "readings_left": 50,
+        "ai_mode": False, "waiting": 0, "wait": None,
+    }  # fmt: skip
     bring(
         client,
         ("bid.pdf", make_pdf(PAGE.format(number=number), PAGE_2)),
@@ -343,18 +345,6 @@ def test_a_pdf_is_read_only_if_asked(client, run_jobs, db):
     item = uploads(client)["a.pdf"]
     assert item["status"] == "done" and item["reading"] is None and item["reading_problem"] is None
     assert db.query(DocumentRead).count() == 0
-
-
-def test_a_pdf_that_cannot_be_read_now_is_kept_and_says_why(client, run_jobs, monkeypatch):
-    monkeypatch.setattr(get_settings(), "ai_reads_per_day", 1)
-    pdfs = [(f"{n}.pdf", make_pdf(PAGE.format(number=f"GEM/2026/B/765432{n}"))) for n in (1, 2)]
-    bring(client, *pdfs)
-    run_jobs()
-    seen = uploads(client)
-    assert (seen["1.pdf"]["reading"], seen["2.pdf"]["reading"]) == ("succeeded", None)
-    assert seen["2.pdf"]["status"] == "done" and seen["2.pdf"]["bid_id"]
-    assert "limit of 1" in seen["2.pdf"]["reading_problem"]
-    assert client.get("/api/intake").json()["readings_left"] == 0
 
 
 def test_a_scan_is_read_once_its_number_is_typed_in(client, run_jobs):

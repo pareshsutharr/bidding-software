@@ -82,6 +82,7 @@ const PLAIN: Record<string, (d: Details) => string> = {
   "user.phone_code_rule": (d) => `Phone code at login now needed for: ${{ nobody: "nobody", deciders: "managers and admins", everyone: "everyone" }[String(d.new)]}`,
   "alerts.tested": () => "Test email sent",
   "letterhead.changed": () => "Letterhead changed",
+  "ai_mode.changed": (d) => [d.ai_mode !== undefined && `AI mode turned ${d.ai_mode ? "on" : "off"}`, d.ai_reads_per_day !== undefined && `AI limit: ${formatNumber(Number(d.ai_reads_per_day))} readings a day`, d.ai_usd_per_month !== undefined && `AI limit: US$ ${d.ai_usd_per_month} a month`].filter(Boolean).join(". "),
   "gem.list_saved": (d) => `Page ${formatNumber(Number(d.page))} of “${d.keyword}” came in from GeM's list: ${formatNumber(Number(d.created ?? 0))} new bids, ${formatNumber(Number(d.updated ?? 0))} changed`,
   "gem.fetch_started": (d) => `Fetching bids started for ${formatNumber(Number(d.keywords))} ${Number(d.keywords) === 1 ? "keyword" : "keywords"}`,
   "gem.fetch_ended": (d) => `Fetching bids ${d.state}: ${formatNumber(Number(d.created ?? 0))} new bids, ${formatNumber(Number(d.updated ?? 0))} changed${d.message ? `. ${d.message}` : ""}`,

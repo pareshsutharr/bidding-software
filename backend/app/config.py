@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     llm_provider: str = "anthropic"  # anthropic | mock
     llm_model: str = "claude-opus-5-6"
     anthropic_api_key: str = ""
-    ai_reads_per_day: int = 50
     max_ai_pages: int = 200
 
     # Alerts by email. Without SMTP_HOST and EMAIL_FROM, alerts are shown in the app only.

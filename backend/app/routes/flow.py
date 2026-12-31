@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from app import flow, scoring
+from app import ai_reader, flow, scoring
 from app.bids import lock_bid, not_hidden
 from app.db import get_db
 from app.documents import SOON_DAYS, today
@@ -60,6 +60,7 @@ def accept_bid(bid_id: int, body: AcceptIn, user: Worker, db: Db) -> BidDetail:
     """A manager's press is also the approval. Anyone else's asks the managers for it."""
     bid = lock_bid(db, user.company_id, bid_id)
     flow.accept(db, bid, user, (body.note or "").strip() or None)
+    ai_reader.plan(db)
     db.commit()
     return _detail(db, bid_id, user)
 

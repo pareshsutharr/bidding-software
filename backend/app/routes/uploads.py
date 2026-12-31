@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile
 
 from app import jobs
+from app.ai_reader import Wait, why_waiting
 from app.bid_files import GONE
 from app.config import get_settings
 from app.db import get_db
@@ -44,7 +45,7 @@ class UploadOut(BaseModel):
     status: str
     error: str | None
     result: dict
-    reading: str | None  # queued | running | succeeded | failed, if AI was asked to read it on arrival
+    reading: str | None  # queued | running | succeeded | failed, if AI reads it too
     reading_problem: str | None
     ocr: Literal["waiting", "done", "failed"] | None  # only for a PDF whose pages are a scan
     ocr_number: str | None  # the bid number that OCR saw; a person checks it
@@ -55,6 +56,7 @@ class UploadOut(BaseModel):
 class UploadPage(BaseModel):
     items: list[UploadOut]
     total: int
+    wait: Wait | None  # why no document is read at the moment, and how it goes on
 
 
 class RejectedFile(BaseModel):
@@ -155,12 +157,12 @@ def _looks(db: Session, items: Sequence[UploadItem]) -> dict[int, tuple[str, str
 
 
 def _outs(db: Session, items: Sequence[UploadItem]) -> list[UploadOut]:
-    ids = [i.result["read_id"] for i in items if "read_id" in i.result]
-    reads = {r.id: r for r in db.scalars(select(DocumentRead).where(DocumentRead.id.in_(ids)))} if ids else {}
+    files = select(DocumentRead).where(DocumentRead.file_id.in_([i.file_id for i in items if i.bid_id]))
+    reads = {(r.bid_id, r.file_id): r for r in db.scalars(files.order_by(DocumentRead.id))}  # the latest
     looks = _looks(db, [i for i in items if i.kind == "bid_pdf"])
     out = []
     for item in items:
-        read = reads.get(item.result.get("read_id", 0))
+        read = reads.get((item.bid_id, item.file_id))
         ocr, number = looks.get(item.id, (None, None))
         out.append(
             UploadOut(
@@ -191,7 +193,7 @@ def list_uploads(
         where.append(UploadItem.status.in_(status))
     items = db.scalars(select(UploadItem).where(*where).order_by(UploadItem.id.desc()).limit(limit)).all()
     total = db.scalar(select(func.count()).select_from(UploadItem).where(*where)) or 0
-    return UploadPage(items=_outs(db, items), total=total)
+    return UploadPage(items=_outs(db, items), total=total, wait=why_waiting(db, user.company_id))
 
 
 @router.get("/uploads/template.csv")

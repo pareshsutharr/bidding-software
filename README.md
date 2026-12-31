@@ -138,7 +138,7 @@ What is read and saved, without AI and at no cost: dates, buyer, quantity, estim
 - Email addresses in the text are left out.
 - A PDF with text that GeM did not make is filed, but not read. The Upload files page says so. Use "Read with AI", or type the details in.
 - Scanned pages (pictures of a page) are read by OCR, see below. A scan always asks you to check its bid number.
-- "Also read each PDF with AI" is off. It costs about $0.10 for a short bid and can find special conditions in the text of the terms. It adds to what was read and never replaces it. When today's limit (`AI_READS_PER_DAY`) is used up, the Upload files page says which PDFs AI did not read.
+- "Also read each PDF with AI" is off. It costs about $0.20 for a short bid and can find special conditions in the text of the terms. It adds to what was read and never replaces it. See [AI mode](#ai-mode) to let AI do this by itself.
 
 The reader was checked by hand on two real bids for goods, and in December 2026 on 547 real bids, 14 of them for services. In every one the item list was found, and where GeM prints a total quantity, the items add up to it. Bids for one make only (PAC) show the make and model with each item. GeM prints no total quantity on a bid for services, so it stays "Not known" there. If the app does not recognise the layout, it says so and takes no values from the file.
 
@@ -173,13 +173,35 @@ This works on the computer you browse on.
 4. **The finished PDFs**: when the last paper is settled, the app makes one PDF for each section, and a ZIP. When a paper changes later, they are marked out of date.
 5. **Documents, Missing papers**: everything that is still missing, for all bids together.
 
-### Setting up the AI reader
+### AI mode
 
-This is optional. Bid PDFs from GeM are read without it.
+This is optional. Bid PDFs from GeM are read by the app itself without it, at no cost.
 
-Put `ANTHROPIC_API_KEY` in `.env` and restart. Settings, AI reader shows the model, today's use and the month's cost.
+Put `ANTHROPIC_API_KEY` in `.env` on the computer where the worker runs, and restart. Then an admin turns on **Settings, AI mode**. From then on nobody has to press anything. AI reads by itself:
 
-- A reading starts only when a person asks: with "Read with AI" on a bid, or by ticking "Also read each PDF with AI" on the Upload files page. From AI, only values whose words were found in the PDF fill blank fields. Anything else is shown for you to check, and is not used. A short bid costs about $0.10 with Claude Opus 5.6. `AI_READS_PER_DAY` sets the limit.
+- the PDFs of every bid you accept, for special conditions and papers that are easy to miss,
+- files that the app cannot read itself, such as a buyer's own file or a scan.
+
+It does this once for each file, the closest deadline first, until the papers of the bid are finished. AI mode only reads. It never accepts a bid, confirms a paper or a product, sets a price or submits anything.
+
+With AI mode off, AI reads a PDF only when a person asks: with "Read with AI" on a bid, or by ticking "Also read each PDF with AI" on the Upload files page.
+
+**Limits.** The same page sets how many readings a day (50) and how many US dollars a month (20) at most. They count for all readings, also those a person asks for. A short bid costs about $0.20 with Claude Opus 5.6.
+
+**When a document has to wait,** it is not refused. The Home page, the bid and Settings, AI mode say why, and it starts by itself:
+
+| Why | When it goes on |
+|---|---|
+| Today's readings are used up | At midnight, or when an admin raises the limit |
+| The money for this month is used up | On the 1st, or when an admin raises the limit |
+| The Claude account has no credit, or the key is not accepted | Tried again every hour, or at once with "Try now" |
+| No internet, or too many requests | Tried again after 5 minutes |
+| Claude has a problem of its own | That document is tried again after 5, 10, 20, 40 and 80 minutes. The others go on |
+| The computer with the worker is off or asleep | As soon as it is on again. Then new uploads and "Fetch bids" wait too |
+
+A document that Claude cannot read, for example because it is too long, says so and is not tried again unless you press "Read with AI".
+
+- From AI, only values whose words were found in the PDF fill blank fields. Anything else is shown for you to check, and is not used.
 - The bid PDF is sent to Anthropic, which keeps it for 30 days for this model. Company papers are never sent.
 - If Claude Opus 5.6 declines a document, Anthropic may answer with another Claude model. The model that answered is recorded.
 - `LLM_PROVIDER=mock` uses an invented reader for tests. It is refused when `ENVIRONMENT=production`.
@@ -300,7 +322,8 @@ Browser → web (Next.js) → api (FastAPI) → PostgreSQL ← worker (jobs, sch
 | `backend/app/downloads.py`, `compose.downloads.yaml` | Taking in GeM PDFs from this computer's Downloads folder |
 | `backend/app/bid_pdfs.py`, `frontend/src/lib/pdf-run.ts`, `pdf-place.ts` | The PDFs of the bids: which ones are missing, and the browser downloading one after the other |
 | `backend/app/gem_pdf.py` | Reading a whole GeM bid PDF without AI, from the rows and cells GeM draws |
-| `backend/app/reading.py`, `llm.py` | Reading a bid PDF with Claude, and checking every value against the PDF |
+| `backend/app/reading.py`, `llm.py` | Asking Claude about a bid PDF, and checking every value against the PDF |
+| `backend/app/ai_reader.py` | AI mode: what AI reads by itself, the limits, and what waits and why |
 | `backend/app/doctypes.py`, `documents.py` | Kinds of document, matching them to requirements, making packages |
 | `backend/app/catalogue.py` | Comparing our product with what the buyer asks, and suggesting products |
 | `backend/app/pricing.py` | Margin, auction steps and past price range |
@@ -338,7 +361,7 @@ cd frontend && npm run e2e                                     # browser tests, 
 cd backend && python scripts/benchmark.py http://127.0.0.1:3000   # bid list speed
 ```
 
-No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder. The test of the PDFs needs both, and answers in place of GeM. The test browser cannot reach GeM at all.
+No test ever opens GeM, Apify or Google, so tests cost nothing. The two tests of the button in `gem-bids.spec.ts` need a stand-in for Apify: run `python -m tests.fake_apify 4010` in `backend`, start the api and the worker with `APIFY_TOKEN=e2e APIFY_URL=http://127.0.0.1:4010`, and set `E2E_APIFY=1`. In the same way `price-database.spec.ts` needs a stand-in for Google: `python -m tests.fake_sheets 4020`, the api started with `GOOGLE_SHEETS_URL=http://127.0.0.1:4020`, and `E2E_SHEETS=1`. For the Downloads folder part of `gem-bids.spec.ts`, start the api and the worker with `DOWNLOADS_PATH` set to an empty folder and set `E2E_DOWNLOADS` to the same folder. The test of the PDFs needs both, and answers in place of GeM. The test browser cannot reach GeM at all. Run `ai-mode.spec.ts` and `phone-code.spec.ts` when no other browser test is running, for they change a rule of the whole company for a moment.
 
 The alerts browser test is skipped unless mail goes to the fake server, which keeps it in a file and sends nothing on. Run `python -m tests.fake_smtp 1025 mail.txt` in `backend`, start the api and the worker with `SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_SECURITY=none EMAIL_FROM=alerts@gem-e2e.in`, and set `E2E_MAIL_FILE` to the full path of that file.
 

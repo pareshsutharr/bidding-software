@@ -10,6 +10,7 @@ import { NewBid, WorkRow } from "@/components/flow";
 import { useCan, useMe } from "@/components/me";
 import { useHome, useWork } from "@/components/nav";
 import { Stat } from "@/components/stat";
+import { WaitingDocuments } from "@/components/waiting";
 import { api } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import type { Deadlines, Task } from "@/lib/types";
@@ -25,6 +26,7 @@ export default function HomePage() {
   return (
     <>
       <PageHeader title={`Hello, ${me.data?.name.split(" ")[0]}`} description="Here is what needs you now."><AddBids /></PageHeader>
+      <WaitingDocuments />
       <BidPdfs />
       <div className="space-y-6">
         <ul aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">

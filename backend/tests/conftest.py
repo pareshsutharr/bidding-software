@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import jobs
+from app import ai_reader, jobs
 from app.bids import BidRecord, apply_record
 from app.db import engine, get_db
 from app.main import app
@@ -132,7 +132,7 @@ def make_bid(db, company) -> Callable[..., Bid]:
 def run_jobs(factory) -> Callable[[], int]:
     def run() -> int:
         count = 0
-        while read_own(factory) or jobs.run_next(HANDLERS, factory):
+        while read_own(factory) or jobs.run_next(HANDLERS, factory) or ai_reader.read_next(factory):
             count += 1
         return count
 

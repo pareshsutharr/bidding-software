@@ -34,7 +34,7 @@ export function CheckStep({ bid: b, onSaved }: { bid: BidDetail; onSaved: (bid: 
         <Section title="The bid at a glance" label="Bid information">
           <FactGrid inside className="grid-cols-2 lg:grid-cols-3" facts={facts.map(([label, value]) => [label, <Known key={label} value={value} />])} />
         </Section>
-        <Details id={String(b.id)} />
+        <Details id={String(b.id)} hasPdf={b.documents.length > 0} />
         <BidPdfs bid={b} />
       </div>
       <div className="min-w-0 space-y-5">

@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app import (
+    ai_reader,
     alerts,
     apify,
     backups,
@@ -28,12 +29,10 @@ from app.bids import mark_missed_bids
 from app.db import SessionLocal, utcnow
 from app.ingestion import process_upload, sync_source
 from app.models import DataSource, Job, LoginFailure, SyncRun, UserSession
-from app.reading import read_document
 
 log = logging.getLogger("worker")
 HANDLERS: dict[str, jobs.Handler] = {
     "process_upload": process_upload,
-    "read_document": read_document,
     "sync_source": sync_source,
     "send_alerts": alerts.send_alerts,
     "collect_downloads": lambda db, payload, attempt, last: downloads.collect(db),
@@ -85,12 +84,19 @@ def tidy(db: Session) -> None:
     db.commit()
 
 
+def plan_ai(db: Session) -> None:
+    ai_reader.plan(db)
+    db.commit()
+
+
 def tick() -> None:
     for task in (
+        ai_reader.beat,
         lambda db: mark_missed_bids(db, utcnow()),
         queue_due_syncs,
         apify.start_daily,
         flow.fill_all_items,
+        plan_ai,
         scoring.rescore,
         alerts.new_high_bids,
         alerts.bid_deadlines,
@@ -144,8 +150,9 @@ def main() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     log.info("worker started")
-    # Next to the jobs, so that a long scan never keeps "Fetch bids" or an upload waiting.
-    threading.Thread(target=file_texts.run, args=(stop,), daemon=True).start()
+    # Next to the jobs, so that a long scan or an AI reading never keeps "Fetch bids" or an upload waiting.
+    for work in (file_texts.run, ai_reader.run):
+        threading.Thread(target=work, args=(stop,), daemon=True).start()
     next_tick = next_fetch = 0.0
     while not stop.is_set():
         if time.monotonic() >= next_tick:
